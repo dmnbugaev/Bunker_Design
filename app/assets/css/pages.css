@@ -1040,7 +1040,11 @@ button.text-link {
   letter-spacing: -0.02em;
   color: var(--color-primary);
   width: max-content;
-  animation: hero-title-in 840ms 80ms var(--easing-emphasized) both;
+  /* hero-title-in не годится: его финальный clip-path: inset(0) держится
+     вечно (fill both) и режет эхо-подложку, выходящую за линейный бокс
+     (line-height 0.82 + сдвиг эха 0.06em вниз-вправо). Берём семейный
+     hero-copy-in — без clip-path. */
+  animation: hero-copy-in 720ms 80ms var(--easing-emphasized) both;
   transition: color var(--duration-normal) var(--easing-standard);
 }
 /* Тиснёный дубль: такая же марка контуром позади, чуть смещена вниз-вправо —
