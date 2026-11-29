@@ -980,6 +980,131 @@ button.text-link {
   margin-bottom: var(--space-1) !important;
 }
 
+/* Модальное окно 18+ на входе (AgeGate) — «шлюз» сети. Вопрос служит
+   надзаголовком с фирменной параллелограмм-меткой (идиома пикера
+   магазина), визуальный герой — крупная марка 18+ шрифтом дисплея с
+   тиснёным дублем-подложкой; ответ — двумя полноширинными кнопками с
+   ясной иерархией (подтверждение / тихий отказ). Отказ гасит марку и
+   перечёркивает её. Вход — семейными ключами сайта hero-*-in. */
+.age-gate {
+  width: min(calc(100% - 2rem), 30rem);
+  animation: age-gate-in var(--duration-slow) var(--easing-emphasized);
+}
+.age-gate::backdrop {
+  background: rgb(9 9 9 / 0.8);
+  backdrop-filter: blur(8px);
+}
+@keyframes age-gate-in {
+  from {
+    opacity: 0;
+    translate: 0 1.25rem;
+    scale: 0.98;
+  }
+}
+.age-gate .dialog__header {
+  padding-block: var(--space-6) var(--space-4);
+  border-bottom: 0;
+}
+.age-gate .dialog__header h2 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin: 0;
+  font-size: var(--font-size-overline);
+  font-weight: 700;
+  letter-spacing: var(--tracking-overline);
+  line-height: var(--line-compact);
+  text-transform: uppercase;
+  color: var(--color-text-secondary);
+}
+.age-gate .dialog__header h2::before {
+  content: "";
+  width: 0.6rem;
+  height: 1.05rem;
+  flex-shrink: 0;
+  background: var(--color-primary);
+  clip-path: polygon(26% 0, 100% 0, 74% 100%, 0 100%);
+}
+.age-gate__panel {
+  display: grid;
+  gap: var(--space-5);
+  padding: 0 var(--space-6) var(--space-6);
+}
+.age-gate__numeral {
+  position: relative;
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(5rem, 24vw, 8.5rem);
+  font-weight: 900;
+  line-height: 0.82;
+  letter-spacing: -0.02em;
+  color: var(--color-primary);
+  width: max-content;
+  animation: hero-title-in 840ms 80ms var(--easing-emphasized) both;
+  transition: color var(--duration-normal) var(--easing-standard);
+}
+/* Тиснёный дубль: такая же марка контуром позади, чуть смещена вниз-вправо —
+   глубина «печати на бетоне». */
+.age-gate__numeral::before {
+  content: "18+";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: max-content;
+  translate: 0.06em 0.06em;
+  z-index: -1;
+  color: transparent;
+  -webkit-text-stroke: 1.5px var(--color-border-strong);
+}
+.age-gate__numeral--declined {
+  color: var(--neutral-600);
+}
+/* Зачёркивание — своя линия поверх марки: text-decoration садится по
+   метрике строки, а не по оптическому центру цифр и обрывается на «+». */
+.age-gate__numeral--declined::after {
+  content: "";
+  position: absolute;
+  top: 44%;
+  left: -0.04em;
+  right: -0.03em;
+  height: 0.06em;
+  background: var(--color-error);
+  rotate: -1.5deg;
+}
+.age-gate__numeral--declined::before {
+  -webkit-text-stroke-color: var(--color-border-default);
+}
+.age-gate__lead {
+  margin: 0;
+  color: var(--color-text-secondary);
+  animation: hero-copy-in 640ms 240ms var(--easing-emphasized) both;
+}
+.age-gate__actions {
+  display: grid;
+  gap: var(--space-2);
+  animation: hero-copy-in 640ms 320ms var(--easing-emphasized) both;
+}
+.age-gate__actions .button {
+  width: 100%;
+}
+.age-gate__foot {
+  margin: 0;
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-border-default);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-caption);
+  animation: hero-copy-in 640ms 400ms var(--easing-emphasized) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .age-gate,
+  .age-gate__numeral,
+  .age-gate__lead,
+  .age-gate__actions,
+  .age-gate__foot {
+    animation: none;
+  }
+}
+
 /* ─── Выбор магазина ─────────────────────────────────────────────────── */
 
 /* Панель выбора магазина: на широких экранах (от лэптопа, где виден
