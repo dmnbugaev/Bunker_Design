@@ -2286,19 +2286,52 @@ button.text-link {
 }
 .catalog-store .button {
   flex-shrink: 0;
+  /* button--sm даёт 40px — тач-цель аудита требует 44. */
+  min-height: 2.75rem;
+}
+/* Охват выдачи — сегментный переключатель «Магазин / Вся сеть» на
+   hairline-разделителе: активная опция поднимается поверхностью.
+   Опции 44px — тач-цель аудита. */
+.catalog-scope {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  padding: 0.1875rem;
+  border: var(--border-thin) solid var(--color-border-default);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-primary);
+}
+.catalog-scope__option {
+  min-height: 2.75rem;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-caption);
+  font-weight: 700;
+  cursor: pointer;
+  transition:
+    color var(--duration-fast) var(--easing-standard),
+    background-color var(--duration-fast) var(--easing-standard);
+}
+.catalog-scope__option--active {
+  background: var(--color-surface-secondary);
+  color: var(--color-text-primary);
 }
 @media (max-width: 47.99rem) {
   .catalog-store {
     width: 100%;
     margin-left: 0;
     /* Вертикальная компоновка: подпись и точка сверху на полной ширине,
-       действие — широкая кнопка строкой ниже (как футеры диалогов). */
+       охват и действие — широкие строки ниже (как футеры диалогов). */
     flex-wrap: wrap;
     row-gap: var(--space-2);
   }
   .catalog-store__info {
     flex: 1 1 calc(100% - 2.5rem);
   }
+  .catalog-scope,
   .catalog-store .button {
     flex: 1 1 100%;
     justify-content: center;

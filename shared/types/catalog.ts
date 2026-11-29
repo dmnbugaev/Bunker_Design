@@ -10,6 +10,13 @@ export interface CatalogQuery {
   maxPrice?: number;
   available: boolean;
   storeId: string;
+  /**
+   * Обзор всей сети вместо строгой выдачи выбранного магазина. По умолчанию
+   * (без параметра) выбранный магазин фильтрует каталог: заказчики сети
+   * проверяют наличие конкретной точки (29.11.2026), обзорный режим
+   * включается переключателем «Вся сеть».
+   */
+  allStores?: boolean;
   sort: CatalogSort;
   page: number;
   limit: number;

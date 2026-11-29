@@ -82,16 +82,13 @@ test("filters and sorting use the selected store price", async ({ page }) => {
   const filters = page.locator(".catalog-sidebar");
   await expect(filters.getByText("Бренд")).toHaveCount(0);
   await expect(filters.getByText("Материал")).toHaveCount(0);
-  // «Только в наличии» включён с открытия страницы: наличие считается по
-  // всей сети — каталог показывает и то, что лежит на других точках (MOOK
-  // FWRD и новинки «Другого» отсутствуют на Рахова, 64/70а, но есть рядом).
-  // 28 позиций не помещаются на страницу (лимит выдачи 24) — вторая
-  // страница добирает остаток. Выбранный магазин задаёт цену и витринный
-  // порядок, но не отсекает товары.
+  // «Только в наличии» включён с открытия страницы, и наличие считается по
+  // выбранному магазину: строгий магазинный режим показывает то, что лежит
+  // в точке (жалоба заказчиков 29.11.2026: «выбираю Сити — показывает
+  // наличие со всех точек»). На Рахова, 64/70а — 23 позиции с остатком,
+  // всё умещается на одну страницу (лимит выдачи 24).
   await expect(filters.getByLabel("Только в наличии")).toBeChecked();
-  await expect(page.locator(".product-card")).toHaveCount(24);
-  await open(page, "/catalog?page=2");
-  await expect(page.locator(".product-card")).toHaveCount(4);
+  await expect(page.locator(".product-card")).toHaveCount(23);
   await open(page);
   await filters.getByLabel("От", { exact: true }).fill("1500");
   await filters.getByLabel("До", { exact: true }).fill("2000");
@@ -104,7 +101,7 @@ test("filters and sorting use the selected store price", async ({ page }) => {
     "Pod-система Bunker Classic",
   );
   await filters.getByRole("button", { name: "Сбросить фильтры" }).click();
-  await expect(page.locator(".product-card")).toHaveCount(24);
+  await expect(page.locator(".product-card")).toHaveCount(23);
 });
 
 test("store changes availability and city price without losing the product", async ({
@@ -239,24 +236,32 @@ test("instant filters: availability is on by default, photo filter removed", asy
   await expect(sidebar.getByLabel("Только с фотографией")).toHaveCount(0);
   await available.uncheck();
   await expect(page).toHaveURL(/available=0/);
-  // Позиции с нулевым остатком возвращаются в выдачу: 29 товаров не
-  // помещаются на страницу (лимит 24). Бейдж «Скоро в наличии» — только у
-  // ARQA Premium, единственной позиции с нулевым остатком во всей сети;
-  // «пустые» на Рахова точки лежат в других магазинах — метка наличия
-  // называет их.
+  // Позиции с нулевым остатком в выбранном магазине возвращаются в выдачу:
+  // ассортимент точки — 30 позиций, страница отдаёт 24. Бейдж нулевого
+  // остатка получают только позиции с нулём по всей сети — на первой
+  // странице это ARQA Premium; проданный б/у Smoant Pasito с его бейджем
+  // «Нет в наличии» уезжает в хвост сортировки (вторая страница), а позиции,
+  // лежащие в других магазинах, бейджа не получают.
   await expect(page.locator(".product-card")).toHaveCount(24);
   await expect(page.locator(".product-card__soon")).toHaveCount(1);
+  await expect(page.locator(".product-card__soon")).toHaveText(
+    "Скоро в наличии",
+  );
   await expect(page.locator(".filter-chips")).toHaveCount(0);
   await sidebar.getByLabel("Только в наличии").check();
   await expect(page).toHaveURL(/available=1/);
-  await expect(page.locator(".product-card")).toHaveCount(24);
+  await expect(page.locator(".product-card")).toHaveCount(23);
   // Явно включённый фильтр получает чип: «В наличии» + «Сбросить всё».
   await expect(page.locator(".filter-chips li")).toHaveCount(2);
   await page
     .locator(".filter-chips")
     .getByRole("button", { name: "В наличии" })
     .click();
-  await expect(page).not.toHaveURL(/available=1/);
+  // Снятие чипа выключает фильтр явно (available=0): строгий магазинный
+  // режим сохраняется, выдачей становится весь ассортимент точки —
+  // включая позиции с нулевым остатком.
+  await expect(page).toHaveURL(/available=0/);
+  await expect(page.locator(".product-card")).toHaveCount(24);
   await expect(page.locator(".filter-chips")).toHaveCount(0);
 });
 
@@ -333,12 +338,95 @@ test("page in URL survives the price-filter sync (pagination regression)", async
   // Регрессия: вотчер черновика цены реагировал на любую смену query
   // (в том числе ?page=) и через дебаунс эмитил «apply», который стирал
   // page и возвращал пользователя на первую страницу каталога.
-  // Выдача сети — 28 позиций: page=2 существует (4 карточки), и параметр
-  // в URL должен пережить синхронизацию черновика цены.
-  await open(page, "/catalog?page=2");
+  // Обзор сети (allStores=1) — 28 позиций: page=2 существует (4 карточки),
+  // и параметр в URL должен пережить синхронизацию черновика цены.
+  await open(page, "/catalog?allStores=1&page=2");
   await expect(page.locator(".product-card")).toHaveCount(4);
   await page.waitForTimeout(900);
   await expect(page).toHaveURL(/page=2/);
+});
+
+test("scope toggle switches between the store and the whole network", async ({
+  page,
+}) => {
+  // Строгий магазинный режим по умолчанию: точка Рахова, 64/70а — 23
+  // позиции с остатком. Переключатель охвата в шапке каталога возвращает
+  // обзор всей сети (28 позиций с остатком — две страницы), чип «Вся сеть»
+  // снимает обзор обратно к строгому режиму.
+  await open(page);
+  const scope = page.getByRole("group", { name: "Охват товаров" });
+  await expect(scope.getByRole("button", { name: "Магазин" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(page.locator(".product-card")).toHaveCount(23);
+  await scope.getByRole("button", { name: "Вся сеть" }).click();
+  await expect(page).toHaveURL(/allStores=1/);
+  await expect(page.locator(".product-card")).toHaveCount(24);
+  await expect(page.locator(".filter-chips")).toContainText("Вся сеть");
+  // Чип снимает обзор: возврат к строгому режиму без перезагрузки.
+  await page
+    .locator(".filter-chips")
+    .getByRole("button", { name: "Вся сеть" })
+    .click();
+  await expect(page).not.toHaveURL(/allStores=1/);
+  await expect(page.locator(".product-card")).toHaveCount(23);
+  await expect(page.locator(".filter-chips")).toHaveCount(0);
+});
+
+test("search respects the selected store and offers the network fallback", async ({
+  page,
+}) => {
+  // Поиск по магазину: «зажигалка» есть в сети, но на Рахова, 64/70а её
+  // нет — строгий режим даёт пустой результат и кнопку обзора сети,
+  // которая возвращает позицию из другой точки. Сортировка выдачи
+  // переезжает в результаты вместе с запросом — поиск не выбрасывает
+  // из контекста каталога.
+  await open(page, "/catalog");
+  await page.getByLabel("Сортировка").selectOption("price-asc");
+  const field = page.getByLabel("Поиск по каталогу", { exact: true });
+  await field.fill("зажигалка");
+  await page.getByRole("button", { name: "Найти" }).click();
+  await expect(page).toHaveURL(/\/search\?sort=price-asc&q=/);
+  await expect(
+    page.getByRole("heading", {
+      name: "В магазине Рахова, 64/70а ничего не нашлось",
+    }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Показать всю сеть" }).click();
+  await expect(page).toHaveURL(/allStores=1/);
+  await expect(page.locator(".product-card")).toHaveCount(1);
+  await expect(
+    page.locator(".product-card").filter({ hasText: "Cricket" }),
+  ).toBeVisible();
+  // Товар из другой точки честно называет магазин, где он лежит.
+  await expect(page.locator(".availability").first()).toContainText(
+    "Есть в магазине",
+  );
+});
+
+test("empty store falls back to the network listing", async ({ page }) => {
+  // Точка без остатков (2-я Садовая, 4 в фикстуре пуста): строгий режим
+  // показывает пустое состояние с прямой кнопкой обзора сети — товары
+  // сети не пропадают, а открываются одним действием.
+  await page.context().clearCookies({ name: "bunker-store" });
+  await page.context().addCookies([
+    {
+      name: "bunker-store",
+      value: "store-b4",
+      domain: "127.0.0.1",
+      path: "/",
+    },
+  ]);
+  await open(page, "/catalog");
+  await expect(
+    page.getByRole("heading", {
+      name: "В магазине 2-я Садовая, 4 ничего не нашлось",
+    }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Показать всю сеть" }).click();
+  await expect(page).toHaveURL(/allStores=1/);
+  await expect(page.locator(".product-card")).toHaveCount(24);
 });
 
 test("adjacent API returns category neighbours", async ({ request }) => {

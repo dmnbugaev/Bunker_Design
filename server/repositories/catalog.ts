@@ -8,6 +8,8 @@ import { enforceRegionalRestrictions } from "../../shared/legal/catalog-policy";
 import {
   getOffer,
   isStockedOffer,
+  offeredAtStore,
+  stockedInStore,
   usedCategoryIds,
 } from "../../shared/utils/product";
 import { storeLocations } from "../../shared/content/stores";
@@ -156,9 +158,8 @@ export const catalogRepository: CatalogRepository = {
     }
     // Цена для фильтров и сортировки: в выбранном магазине, а если товар там
     // не представлен — минимальная по сети (как на карточке, см.
-    // ProductPrice). До 19.11.2026 отсутствующий оффер давал Infinity и
-    // выбрасывал товар из ценовых фильтров вместе с жёстким магазинным
-    // фильтром выдачи.
+    // ProductPrice). Строгий магазинный режим отсекает непредставленные
+    // товары до ценовых фильтров, поэтому там цена всегда магазинная.
     const price = (product: Product) => {
       const selected = query.storeId
         ? getOffer(product, query.storeId)?.price
@@ -167,12 +168,19 @@ export const catalogRepository: CatalogRepository = {
         selected ?? Math.min(...product.offers.map((offer) => offer.price))
       );
     };
-    // «Только в наличии» — по всей сети, а не по выбранному магазину:
-    // устройство, лежащее в другой точке, не должно исчезать из категории
-    // (жалоба владельца 19.11.2026). Выбранный магазин влияет на цену
-    // и витринный порядок, но не отсекает товары.
+    /**
+     * Строгий магазинный режим — по умолчанию при выбранном магазине:
+     * выдача и «Только в наличии» считаются по остатку конкретной точки.
+     * Заказчики сети проверяют наличие своего магазина (29.11.2026:
+     * «выбираю Сити — показывает наличие со всех точек»), обзорный режим
+     * всей сети 19.11.2026 возвращён явным переключателем (allStores=1),
+     * а не умолчанием.
+     */
+    const storeScoped = Boolean(query.storeId) && !query.allStores;
     const available = (product: Product) =>
-      product.offers.some((offer) => isStockedOffer(offer));
+      storeScoped
+        ? stockedInStore(product, query.storeId)
+        : product.offers.some((offer) => isStockedOffer(offer));
     const words = query.q.toLocaleLowerCase("ru").split(/\s+/).filter(Boolean);
     let visible = enforceRegionalRestrictions(products, catalogMeta.stores);
     // Без подтверждения 18+ выдача ограничена общедоступным ассортиментом;
@@ -201,6 +209,9 @@ export const catalogRepository: CatalogRepository = {
         (query.maxPrice === undefined ||
           price(product) <= query.maxPrice * 100) &&
         (!query.available || available(product)) &&
+        // Строгий режим: товар должен быть представлен в магазине (с нулевым
+        // остатком он попадёт сюда при снятом «Только в наличии»).
+        (!storeScoped || offeredAtStore(product, query.storeId)) &&
         product.id !== query.excludeId
       );
     });
@@ -278,6 +289,10 @@ export const catalogRepository: CatalogRepository = {
     }
     const words = query.q.toLocaleLowerCase("ru").split(/\s+/).filter(Boolean);
     if (!words.length) return [];
+    // Подсказки следуют охвату выдачи каталога: в строгом магазинном
+    // режиме наводим только на то, что лежит в выбранной точке, — клик
+    // по подсказке не должен вести на пустой для магазина результат.
+    const storeScoped = Boolean(query.storeId) && !query.allStores;
     const stockRank = (product: Product) => {
       const offers = query.storeId
         ? product.offers.filter((offer) => offer.storeId === query.storeId)
@@ -301,7 +316,10 @@ export const catalogRepository: CatalogRepository = {
           `${product.name} ${product.categoryName ?? ""} ${product.sku}`.toLocaleLowerCase(
             "ru",
           );
-        return words.every((word) => haystack.includes(word));
+        return (
+          words.every((word) => haystack.includes(word)) &&
+          (!storeScoped || stockedInStore(product, query.storeId))
+        );
       })
       .map((product) => {
         const name = product.name.toLocaleLowerCase("ru");

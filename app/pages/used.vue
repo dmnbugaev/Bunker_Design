@@ -37,12 +37,20 @@ const usedCategories = computed(() =>
 // "__used__" не существует в каталоге: без ветки запрос ничего не тянет
 // (приём из reserve.vue для пустой выборки). Выбранный магазин задаёт
 // порядок витрины (позиции точки — вперёд, см. catalogRepository.list)
-// и цены карточек; смена магазина перезапрашивает выборку.
+// и цены карточек; смена магазина перезапрашивает выборку. allStores
+// удерживает обзорный режим: витрина б/у делится на «в этой точке» и
+// «в других магазинах сети» (решение владельца 22.11.2026) — строгий
+// магазинный режим каталога к ней не применяется.
 const { store } = useStoreSelection();
 const { data: usedList } = await useProducts(() =>
   usedRoot.value
-    ? { category: usedRoot.value.slug, limit: 8, storeId: store.value?.id }
-    : { ids: "__used__", limit: 8, storeId: store.value?.id },
+    ? {
+        category: usedRoot.value.slug,
+        limit: 8,
+        storeId: store.value?.id,
+        allStores: "1",
+      }
+    : { ids: "__used__", limit: 8, storeId: store.value?.id, allStores: "1" },
 );
 // При выбранном магазине витрина делится на «в этой точке» и «в других
 // магазинах сети»: б/у позиции единичны, покупатель ищет то, что лежит

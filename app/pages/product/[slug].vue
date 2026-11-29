@@ -62,6 +62,9 @@ const { data: related } = await useProducts(() => ({
   category: category.value?.slug,
   excludeId: product.value?.id,
   storeId: store.value?.id,
+  // «С этим товаром смотрят» — поверхность открытий, а не проверка
+  // остатков: строгий магазинный режим каталога её не сужает.
+  allStores: "1",
   limit: 3,
 }));
 // «Предыдущий / Следующий товар» — по выдаче категории в том же порядке,

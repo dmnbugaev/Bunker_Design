@@ -24,6 +24,7 @@ watch(
   },
 );
 const { store } = useStoreSelection();
+const route = useRoute();
 const items = ref<SuggestItem[]>([]);
 const open = ref(false);
 const highlight = ref(-1);
@@ -78,9 +79,19 @@ function choose(item: SuggestItem) {
 }
 function submit() {
   hide();
+  // Поиск не выбрасывает из контекста выдачи (жалоба сети 29.11.2026):
+  // сортировка и фильтры текущей страницы переезжают в результаты вместе
+  // с магазинным охватом, сбрасываются только страница и старый запрос.
+  const carried = ["sort", "available", "minPrice", "maxPrice", "allStores"];
+  const context = Object.fromEntries(
+    carried
+      .filter((key) => route.query[key] !== undefined)
+      .map((key) => [key, route.query[key]]),
+  );
+  const q = query.value.trim();
   return navigateTo({
     path: "/search",
-    query: query.value.trim() ? { q: query.value.trim() } : {},
+    query: { ...context, ...(q ? { q } : {}) },
   });
 }
 function onFocus() {

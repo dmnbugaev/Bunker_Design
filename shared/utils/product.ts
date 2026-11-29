@@ -24,6 +24,14 @@ export const formatPrice = (minorUnits: number) =>
   currencyFormat.format(minorUnits / 100);
 export const getOffer = (product: Product, storeId: string) =>
   product.offers.find((offer) => offer.storeId === storeId);
+/** Товар лежит в магазине с живым остатком (plenty/available/low). */
+export const stockedInStore = (product: Product, storeId: string) => {
+  const offer = getOffer(product, storeId);
+  return Boolean(offer && isStockedOffer(offer));
+};
+/** Товар представлен в магазине хоть каким-то оффером (в т.ч. нулевым). */
+export const offeredAtStore = (product: Product, storeId: string) =>
+  Boolean(getOffer(product, storeId));
 
 /**
  * Товар комиссионной ветки б/у устройств (корень «Vape Express», прежнее

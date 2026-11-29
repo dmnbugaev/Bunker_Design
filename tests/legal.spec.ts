@@ -337,10 +337,12 @@ test("used-devices section is gated and points to Vape Express communities", asy
 });
 
 test("used branch in catalog splits by selected store", async ({ page }) => {
-  // Ветка «Vape Express» в каталоге при выбранном магазине делится на
-  // подразделы «В магазине …» и «В других магазинах сети»: серверная
-  // сортировка держит позиции точки на первых местах выдачи, клиент
-  // раскладывает страницу по принадлежности офферов.
+  // Ветка «Vape Express» подчиняется общему строгому магазинному режиму:
+  // по умолчанию — только позиции выбранной точки, а подразделы «В магазине
+  // …» и «В других магазинах сети» появляются в обзоре сети (кнопка
+  // «Вся сеть» в шапке каталога). Серверная сортировка держит позиции
+  // точки на первых местах выдачи, клиент раскладывает страницу по
+  // принадлежности офферов.
   await page.context().addCookies([
     {
       name: "bunker-age-confirmed",
@@ -356,6 +358,28 @@ test("used branch in catalog splits by selected store", async ({ page }) => {
     },
   ]);
   await page.goto("/catalog/cat-vex-express");
+  // Строгий режим: из трёх б/у позиций в точке лежит только Vinci X.
+  await expect(page.locator(".product-card")).toHaveCount(1);
+  await expect(
+    page.locator(".product-card").filter({ hasText: "Vinci X" }),
+  ).toBeVisible();
+  // Клик по переключателю до гидрации теряется — ждём Vue, как в
+  // confirmAgeByButton (приём из catalog.spec).
+  await page.waitForFunction(
+    () =>
+      (
+        document.getElementById("__nuxt") as HTMLElement & {
+          __vue_app__?: { $nuxt?: { isHydrating: boolean } };
+        }
+      )?.__vue_app__?.$nuxt?.isHydrating === false,
+    undefined,
+    { timeout: 10_000 },
+  );
+  // Обзор сети возвращает деление: «В магазине …» и «В других магазинах».
+  await page
+    .getByRole("group", { name: "Охват товаров" })
+    .getByRole("button", { name: "Вся сеть" })
+    .click();
   const titles = page.locator(".catalog-results .catalog-group__title");
   await expect(titles).toHaveCount(2);
   await expect(titles.nth(0)).toHaveText("В магазине Рахова, 64/70а");

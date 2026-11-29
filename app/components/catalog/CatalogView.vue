@@ -1,11 +1,7 @@
 <script setup lang="ts">
 import type { Category } from "~~/shared/types/category";
 import type { Product } from "~~/shared/types/product";
-import {
-  getOffer,
-  isStockedOffer,
-  usedCategoryIds,
-} from "~~/shared/utils/product";
+import { stockedInStore, usedCategoryIds } from "~~/shared/utils/product";
 const props = defineProps<{ categorySlug?: string; search?: boolean }>();
 const route = useRoute();
 const {
@@ -22,8 +18,16 @@ if (props.categorySlug && meta.value && !category.value)
     statusMessage: "Not Found",
     message: "Категория не найдена",
   });
-const { parsed, requestQuery, values, activeCount, apply, reset, sort } =
-  useCatalogQuery(() => props.categorySlug ?? "");
+const {
+  parsed,
+  requestQuery,
+  values,
+  activeCount,
+  apply,
+  reset,
+  sort,
+  setStoreScope,
+} = useCatalogQuery(() => props.categorySlug ?? "");
 const { data, error, status, refresh } = await useProducts(requestQuery);
 const ageConfirmed = useAgeConfirmed();
 // До подтверждения 18+ навигация показывает только общедоступные
@@ -83,15 +87,14 @@ const sidebarChildren = computed(() =>
 // Ветка б/у устройств при выбранном магазине делится на «в этой точке» и
 // «в других магазинах сети» (б/у позиции единичны — покупатель ищет то,
 // что лежит рядом; порядок страниц задаёт серверная сортировка). Поиск
-// без категории не делится.
+// без категории не делится; в строгом магазинном режиме деление
+// схлопывается — сервер уже отсёк чужие точки.
 const usedListing = computed(() => {
   const usedIds = usedCategoryIds(meta.value?.categories ?? []);
   return Boolean(category.value && usedIds.has(category.value.id));
 });
-const stockedAtStore = (product: Product) => {
-  const offer = store.value ? getOffer(product, store.value.id) : undefined;
-  return Boolean(offer && isStockedOffer(offer));
-};
+const stockedAtStore = (product: Product) =>
+  store.value ? stockedInStore(product, store.value.id) : false;
 const localItems = computed(() =>
   (data.value?.items ?? []).filter(stockedAtStore),
 );
@@ -100,7 +103,8 @@ const otherItems = computed(() =>
 );
 // Чипы активных фильтров: только явно применённые пользователем —
 // фильтр наличия, включённый по умолчанию, чипом не подсвечивается.
-type ChipKey = "price" | "available";
+// Обзорный режим «Вся сеть» — явный выбор, поэтому подсвечивается чипом.
+type ChipKey = "price" | "available" | "network";
 const chips = computed<{ key: ChipKey; label: string }[]>(() => {
   const list: { key: ChipKey; label: string }[] = [];
   if (values.value.minPrice || values.value.maxPrice)
@@ -110,10 +114,13 @@ const chips = computed<{ key: ChipKey; label: string }[]>(() => {
     });
   if (parsed.value.available)
     list.push({ key: "available", label: "В наличии" });
+  if (parsed.value.allStores && store.value)
+    list.push({ key: "network", label: "Вся сеть" });
   return list;
 });
 function removeChip(key: ChipKey) {
   if (key === "price") return apply({ minPrice: "", maxPrice: "" });
+  if (key === "network") return setStoreScope("store");
   return apply({ [key]: false });
 }
 const applyFilters = apply;
@@ -179,6 +186,33 @@ onMounted(() => {
           <span class="catalog-store__value">{{
             store ? `${city?.name} · ${store.name}` : "по всем магазинам сети"
           }}</span>
+        </div>
+        <!-- Охват выдачи: выбранный магазин показывает только свои остатки
+             (жалоба заказчиков 29.11.2026), обзор сети — явное переключение. -->
+        <div
+          v-if="store"
+          class="catalog-scope"
+          role="group"
+          aria-label="Охват товаров"
+        >
+          <button
+            type="button"
+            class="catalog-scope__option"
+            :class="{ 'catalog-scope__option--active': !parsed.allStores }"
+            :aria-pressed="!parsed.allStores"
+            @click="setStoreScope('store')"
+          >
+            Магазин
+          </button>
+          <button
+            type="button"
+            class="catalog-scope__option"
+            :class="{ 'catalog-scope__option--active': parsed.allStores }"
+            :aria-pressed="parsed.allStores"
+            @click="setStoreScope('network')"
+          >
+            Вся сеть
+          </button>
         </div>
         <button
           type="button"
@@ -327,11 +361,24 @@ onMounted(() => {
               <ProductGrid v-else :products="data.items" />
               <CatalogPagination :page="data.page" :page-count="data.pageCount"
             /></template>
-            <UiEmptyState v-else title="Ничего не найдено"
-              >Попробуйте изменить запрос или снять часть фильтров.<template
-                #action
+            <UiEmptyState
+              v-else
+              :title="
+                store && !parsed.allStores
+                  ? `В магазине ${store.name} ничего не нашлось`
+                  : 'Ничего не найдено'
+              "
+              >{{
+                store && !parsed.allStores
+                  ? "Попробуйте изменить запрос или посмотрите товары всех магазинов сети."
+                  : "Попробуйте изменить запрос или снять часть фильтров."
+              }}<template #action
                 ><UiButton
-                  v-if="activeCount"
+                  v-if="store && !parsed.allStores"
+                  @click="setStoreScope('network')"
+                  >Показать всю сеть</UiButton
+                ><UiButton
+                  v-else-if="activeCount"
                   variant="secondary"
                   @click="resetFilters"
                   >Сбросить фильтры</UiButton

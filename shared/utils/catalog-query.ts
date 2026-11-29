@@ -29,6 +29,7 @@ export function parseCatalogQuery(
     maxPrice: price("maxPrice"),
     available: text("available") === "1",
     storeId: text("storeId"),
+    allStores: text("allStores") === "1",
     sort: sorts.includes(sort as CatalogSort)
       ? (sort as CatalogSort)
       : "popular",
