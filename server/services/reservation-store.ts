@@ -41,6 +41,11 @@ export interface StoredReservation {
   telegramDelivery: {
     attempts: number;
     deliveredTo: string[];
+    /**
+     * Чаты с фатальным отказом Telegram (403 / «chat not found»):
+     * ретраи в них отключены. Опционально — записи до 01.12.2026.
+     */
+    fatalTo?: string[];
     lastAttemptAt: string | null;
   };
 }
@@ -178,6 +183,7 @@ export async function listReservations(
 export async function recordTelegramAttempt(
   id: string,
   deliveredTo: string[],
+  fatalTo: string[] = [],
 ): Promise<void> {
   const data = await load();
   const request = data.requests.find((item) => item.id === id);
@@ -187,6 +193,10 @@ export async function recordTelegramAttempt(
   for (const chatId of deliveredTo)
     if (!request.telegramDelivery.deliveredTo.includes(chatId))
       request.telegramDelivery.deliveredTo.push(chatId);
+  request.telegramDelivery.fatalTo ??= [];
+  for (const chatId of fatalTo)
+    if (!request.telegramDelivery.fatalTo.includes(chatId))
+      request.telegramDelivery.fatalTo.push(chatId);
   request.updatedAt = new Date().toISOString();
   await persist(data);
 }

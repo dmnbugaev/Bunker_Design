@@ -23,8 +23,86 @@ export function parseTelegramChatIds(raw: string | number) {
     .filter(Boolean);
 }
 
-/** api.telegram.org недоступен на сетевом уровне (DNS/TCP) — ретраи бессмысленны. */
-export class TelegramUnreachableError extends Error {}
+/** Тело ответа Telegram Bot API на отправку (успех или ошибка). */
+export interface TelegramSendError {
+  ok?: boolean;
+  error_code?: number;
+  description?: string;
+}
+
+/**
+ * Фатальный для чата отказ Telegram: повтор в этот же чат бессмыслен.
+ * 403 — бот заблокирован получателем / не может начать диалог / аккаунт
+ * удалён; 400 «chat not found» — получатель не начинал диалог с ботом.
+ * Остальные отказы (429, 5xx, обрывы) проходящие — флап туннеля лечится
+ * повтором.
+ */
+export function isFatalTelegramChatError(
+  errorCode: number | undefined,
+  description: string | undefined,
+): boolean {
+  if (errorCode === 403) return true;
+  return errorCode === 400 && /chat not found/i.test(description ?? "");
+}
+
+/** Маска chat_id для журнала: полный идентификатор не публикуем. */
+export function maskChatId(chatId: string): string {
+  return `*${chatId.slice(-4)}`;
+}
+
+/** Потолок паузы между попытками доставки диспетчера. */
+export const TELEGRAM_RETRY_DELAY_CAP_MS = 300_000;
+/**
+ * Попытки доставки одной заявки в цикле диспетчера: пауз на одну меньше.
+ * Дальше недостающие чаты добирает свипер telegram-redelivery.
+ */
+export const TELEGRAM_MAX_DELIVERY_ATTEMPTS = 8;
+
+/**
+ * Паузы между попытками доставки по умолчанию. Флап egress
+ * myserver → api.telegram.org идёт волнами по 1–15 минут, поэтому
+ * лестница начинается с секунд — одиночный срыв соединения закрывается
+ * почти мгновенно — и тянется до потолка, переживая минутные всплески.
+ * База 60 с превращала секундный сбой в задержку последнего чата
+ * до 30 минут.
+ */
+const DEFAULT_RETRY_DELAYS_MS = [
+  3_000, 10_000, 30_000, 60_000, 120_000, 240_000, 300_000,
+];
+
+export function telegramRetryDelayMs(attempt: number): number {
+  // TELEGRAM_RETRY_DELAY_MS — переопределение для тестов и диагностики:
+  // база · 2^(попытка−1) с тем же потолком.
+  const base = Number(process.env.TELEGRAM_RETRY_DELAY_MS);
+  if (Number.isFinite(base) && base >= 0)
+    return Math.min(base * 2 ** (attempt - 1), TELEGRAM_RETRY_DELAY_CAP_MS);
+  return DEFAULT_RETRY_DELAYS_MS.at(attempt - 1) ?? TELEGRAM_RETRY_DELAY_CAP_MS;
+}
+
+/** Результат рассылки по чатам: доставленные и фатально отказавшие. */
+export interface TelegramSendReport {
+  deliveredTo: string[];
+  fatalTo: Array<{ chatId: string; description: string }>;
+}
+
+/**
+ * Журнал для чатов, впервые получивших фатальный отказ: причина видна
+ * владельцу сразу, а не после жалобы «заявки не приходят».
+ */
+export function logFatalChats(
+  scope: string,
+  publicId: string,
+  fatalTo: Array<{ chatId: string; description: string }>,
+  alreadyFatal: Set<string>,
+): void {
+  for (const { chatId, description } of fatalTo) {
+    if (alreadyFatal.has(chatId)) continue;
+    alreadyFatal.add(chatId);
+    console.error(
+      `${scope} ${publicId}: Telegram отклонил чат ${maskChatId(chatId)} — ${description}. Получатель не начинал диалог с ботом, заблокировал его или id ошибочен; ретраи в этот чат отключены, заявка доступна в инбоксе.`,
+    );
+  }
+}
 
 export async function sendPartnership(
   token: string,
@@ -32,10 +110,10 @@ export async function sendPartnership(
   data: Partnership,
   id: string,
   request: typeof fetch = fetch,
-): Promise<string[]> {
+): Promise<TelegramSendReport> {
   // Plain text deliberately avoids interpreting user input as Telegram markup.
   const deliveredTo: string[] = [];
-  let networkFailures = 0;
+  const fatalTo: Array<{ chatId: string; description: string }> = [];
   for (const chatId of chatIds) {
     try {
       const response = await request(
@@ -51,25 +129,24 @@ export async function sendPartnership(
           signal: AbortSignal.timeout(10000),
         },
       );
-      const result = (await response.json()) as {
-        ok?: boolean;
-        result?: { message_id?: number };
-      };
+      const result = (await response.json().catch(() => null)) as
+        (TelegramSendError & { result?: { message_id?: number } }) | null;
       if (
         response.ok &&
-        result.ok === true &&
+        result?.ok === true &&
         typeof result.result?.message_id === "number"
       ) {
         deliveredTo.push(chatId);
+        continue;
       }
-    } catch (error) {
-      if (error instanceof TypeError) networkFailures++;
-      // One unreachable chat must not block delivery to the others.
+      if (isFatalTelegramChatError(result?.error_code, result?.description))
+        fatalTo.push({
+          chatId,
+          description: result?.description ?? `HTTP ${response.status}`,
+        });
+    } catch {
+      // Сетевой сбой (флап туннеля) проходящий — его доберут ретраи.
     }
   }
-  if (deliveredTo.length === 0) {
-    if (networkFailures > 0) throw new TelegramUnreachableError();
-    throw new Error("Telegram delivery failed");
-  }
-  return deliveredTo;
+  return { deliveredTo, fatalTo };
 }

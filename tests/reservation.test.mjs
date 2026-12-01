@@ -12,11 +12,6 @@ const dataDir = mkdtempSync(join(tmpdir(), "bunker-reservations-"));
 process.env.RESERVATION_DATA_DIR = dataDir;
 // Быстрые повторы доставки в тестах.
 process.env.TELEGRAM_RETRY_DELAY_MS = "1";
-// Резервный канал МойСклад в тестах отключён (в шелле разработчика могут
-// быть экспортированы боевые NUXT_MOYSKLAD_TOKEN/MOYSKLAD_TOKEN).
-process.env.NUXT_MOYSKLAD_TOKEN = "";
-process.env.MOYSKLAD_TOKEN = "";
-process.env.MOYSKLAD_NOTIFY_EMPLOYEE_ID = "";
 
 const jiti = createJiti(import.meta.url);
 const { validateReservation, normalizeSelectionItems } = await jiti.import(
@@ -349,9 +344,9 @@ test("dispatch retries a bounded number of times and never duplicates a request"
     };
     // Доставка не бросает исключение даже при полном отказе Telegram…
     await dispatchReservationNotification(created);
-    assert.equal(calls, 6); // 3 попытки × 2 чата
+    assert.equal(calls, 16); // 8 попыток × 2 чата
     const stored = await findReservationByPublicId(created.publicId);
-    assert.equal(stored.telegramDelivery.attempts, 3);
+    assert.equal(stored.telegramDelivery.attempts, 8);
     assert.deepEqual(stored.telegramDelivery.deliveredTo, []);
     assert.equal(stored.status, "PENDING"); // запрос не потерян и не изменён
     // …и останавливается после первого успеха.
@@ -365,7 +360,7 @@ test("dispatch retries a bounded number of times and never duplicates a request"
     await dispatchReservationNotification(created);
     assert.equal(calls, 2);
     const after = await findReservationByPublicId(created.publicId);
-    assert.equal(after.telegramDelivery.attempts, 4);
+    assert.equal(after.telegramDelivery.attempts, 9);
     assert.deepEqual(after.telegramDelivery.deliveredTo, ["111", "222"]);
   } finally {
     process.env.TELEGRAM_BOT_TOKEN = originalToken;
@@ -423,9 +418,9 @@ test("network-level Telegram failure is retried like any other failure", async (
       items: [],
     });
     await dispatchReservationNotification(created);
-    assert.equal(calls, 6); // все 3 попытки × 2 чата
+    assert.equal(calls, 16); // все 8 попыток × 2 чата
     const stored = await findReservationByPublicId(created.publicId);
-    assert.equal(stored.telegramDelivery.attempts, 3);
+    assert.equal(stored.telegramDelivery.attempts, 8);
     assert.equal(stored.status, "PENDING"); // запрос не потерян
   } finally {
     process.env.TELEGRAM_BOT_TOKEN = originalToken;

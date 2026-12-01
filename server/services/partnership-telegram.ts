@@ -1,29 +1,29 @@
 import type { Partnership } from "../../shared/utils/partnership";
 import {
-  partnershipMessage,
+  logFatalChats,
   sendPartnership,
-  TelegramUnreachableError,
+  telegramRetryDelayMs,
+  TELEGRAM_MAX_DELIVERY_ATTEMPTS,
 } from "./telegram";
 import {
   recordPartnershipAttempt,
   type StoredPartnership,
 } from "./partnership-store";
-import { notifyStaffViaMoySklad } from "./moysklad-notify";
+import { telegramSilenced } from "../utils/telegram-silence";
 
 /**
- * Доставка заявок на партнёрство в Telegram — best-effort с повторами,
- * по образцу reservation-telegram. Заявка уже сохранена в
+ * Доставка заявок на партнёрство в Telegram — с повторами до полного
+ * покрытия, по образцу reservation-telegram. Заявка уже сохранена в
  * partnership-store: сбой доставки (включая блокировку api.telegram.org
  * на уровне хостинга) не теряет её; сотрудники видят заявки в инбоксе
  * (/api/staff/inbox), повтор доставки привязан к id заявки.
  */
 
-const MAX_DELIVERY_ATTEMPTS = 3;
-
-function retryDelayMs(): number {
-  const value = Number(process.env.TELEGRAM_RETRY_DELAY_MS);
-  return Number.isFinite(value) && value >= 0 ? value : 60_000;
-}
+// Флап egress myserver → api.telegram.org: каждый запрос доходит с шансом
+// заметно ниже единицы, поэтому «хотя бы один чат получил» — не успех.
+// Успех = все чаты allowlist; ретраи добирают только недоставленные.
+// Расписание пауз и лимит попыток — общие в ./telegram (быстрое начало,
+// длинный хвост: волны флапа длятся от секунд до ~15 минут).
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => {
@@ -42,58 +42,92 @@ export async function dispatchPartnershipNotification(
   chatIds: string[],
   request: typeof fetch = fetch,
 ): Promise<void> {
+  // Тестовое окружение (TELEGRAM_SILENT): ни отправок, ни задач —
+  // уведомления о заявках в тестах не уходят вовсе.
+  if (telegramSilenced()) {
+    console.info(
+      "Partnership telegram dispatch silenced for tests:",
+      application.publicId,
+    );
+    return;
+  }
+  // Без конфигурации бот молча пропускается (dev/тесты); заявка сохранена
+  // и видна сотрудникам в инбоксе. Задачу в МойСклад не создаём — решение
+  // владельца 19.11.2026: задачи в МойСклад из заявок не создаются никогда.
   if (!botToken || chatIds.length === 0) {
-    await fallbackToMoySkladTask(application, data);
+    console.warn(
+      "Partnership telegram not configured — заявка только в инбоксе:",
+      application.publicId,
+    );
     return;
   }
   if (inFlight.has(application.id)) return;
   inFlight.add(application.id);
   try {
-    for (let attempt = 1; attempt <= MAX_DELIVERY_ATTEMPTS; attempt++) {
-      try {
-        const deliveredTo = await sendPartnership(
-          botToken,
-          chatIds,
-          data,
-          application.publicId,
-          request,
+    // Повтор доставки привязан к id: чаты, уже получившие сообщение по
+    // этой записи, не получают дубликат. Фатально отказавшие чаты (403 /
+    // chat not found) из ретраев исключены — повтор в них бессмыслен.
+    const delivered = new Set(application.telegramDelivery.deliveredTo);
+    const fatal = new Set(application.telegramDelivery.fatalTo ?? []);
+    for (
+      let attempt = 1;
+      attempt <= TELEGRAM_MAX_DELIVERY_ATTEMPTS;
+      attempt++
+    ) {
+      const missing = chatIds.filter(
+        (chatId) => !delivered.has(chatId) && !fatal.has(chatId),
+      );
+      if (missing.length === 0) break;
+      // sendPartnership шлёт только в недоставленные чаты — успешные
+      // не получают дубликат. Сетевые сбои при флапе туннеля лечатся
+      // повтором, досрочного выхода нет.
+      const report = await sendPartnership(
+        botToken,
+        missing,
+        data,
+        application.publicId,
+        request,
+      );
+      logFatalChats(
+        "Partnership telegram:",
+        application.publicId,
+        report.fatalTo,
+        fatal,
+      );
+      await recordPartnershipAttempt(
+        application.id,
+        report.deliveredTo,
+        report.fatalTo.map((entry) => entry.chatId),
+      );
+      for (const chatId of report.deliveredTo) delivered.add(chatId);
+      if (delivered.size === chatIds.length) return;
+      // Фатальные чаты не добираются повторами — не жжём ретраи впустую.
+      if (delivered.size + fatal.size === chatIds.length) break;
+      if (delivered.size > 0)
+        console.warn(
+          `Partnership telegram delivery partial: ${application.publicId} ${delivered.size}/${chatIds.length}, повтор ${attempt}`,
         );
-        await recordPartnershipAttempt(application.id, deliveredTo);
-        return;
-      } catch (error) {
-        await recordPartnershipAttempt(application.id, []);
-        // Сетевая недоступность (хостинг блокирует api.telegram.org) —
-        // ретраи не помогут, сразу уходим в резервный канал.
-        if (error instanceof TelegramUnreachableError) break;
-      }
-      if (attempt < MAX_DELIVERY_ATTEMPTS) await delay(retryDelayMs());
+      if (attempt < TELEGRAM_MAX_DELIVERY_ATTEMPTS)
+        await delay(telegramRetryDelayMs(attempt));
     }
-    await fallbackToMoySkladTask(application, data);
-    // Без ПД и токена: только публичный номер заявки.
-    console.error(
-      "Partnership telegram delivery failed after retries:",
-      application.publicId,
+    // Недоставленное остаётся в хранилище и инбоксе /api/staff/inbox,
+    // добирает свипер telegram-redelivery. Задачу в МойСклад не создаём —
+    // решение владельца 19.11.2026: задачи в МойСклад из заявок не
+    // создаются никогда.
+    const pending = chatIds.filter(
+      (chatId) => !delivered.has(chatId) && !fatal.has(chatId),
     );
+    if (pending.length > 0)
+      // Без ПД и токена: только публичный номер заявки.
+      console.error(
+        `Partnership telegram delivery incomplete after retries: ${application.publicId} ${delivered.size}/${chatIds.length}`,
+      );
   } finally {
     inFlight.delete(application.id);
   }
 }
 
-/**
- * Резервный канал: хостинг продакшена блокирует api.telegram.org, поэтому
- * недоставленное уведомление становится задачей в МойСклад (API доступен).
- */
-async function fallbackToMoySkladTask(
-  application: StoredPartnership,
-  data: Partnership,
-) {
-  const created = await notifyStaffViaMoySklad(
-    `Бункер · партнёрство ${application.publicId}`,
-    partnershipMessage(data, application.publicId),
-  );
-  if (!created) return;
-  console.info(
-    "Partnership notification routed to MoySklad task:",
-    application.publicId,
-  );
+/** Доставка ещё идёт? — свипер до-доставки пропускает такие записи. */
+export function partnershipDeliveryInFlight(id: string): boolean {
+  return inFlight.has(id);
 }

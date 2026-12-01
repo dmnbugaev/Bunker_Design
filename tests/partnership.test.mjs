@@ -6,9 +6,8 @@ const jiti = createJiti(import.meta.url);
 const { validatePartnership } = await jiti.import(
   "../shared/utils/partnership.ts",
 );
-const { sendPartnership, parseTelegramChatIds } = await jiti.import(
-  "../server/services/telegram.ts",
-);
+const { sendPartnership, parseTelegramChatIds, isFatalTelegramChatError } =
+  await jiti.import("../server/services/telegram.ts");
 const { allowPartnership } = await jiti.import(
   "../server/utils/partnership-rate-limit.ts",
 );
@@ -80,9 +79,9 @@ test("sends all fields as plain text to configured chats", async () => {
   );
   assert.deepEqual(chats, ["-123", "-456"]);
 });
-test("succeeds when at least one chat receives the message", async () => {
+test("reports per-chat delivery: partial success is visible, retries are per chat", async () => {
   let calls = 0;
-  await sendPartnership(
+  const report = await sendPartnership(
     "fake-token",
     ["-123", "-456"],
     valid,
@@ -94,6 +93,8 @@ test("succeeds when at least one chat receives the message", async () => {
         : new Response(JSON.stringify({ ok: true, result: { message_id: 1 } }));
     },
   );
+  assert.deepEqual(report.deliveredTo, ["-456"]);
+  assert.deepEqual(report.fatalTo, []);
 });
 test("parses comma-separated chat ids", () => {
   assert.deepEqual(parseTelegramChatIds(" 6939112736 , -100123 ,"), [
@@ -102,7 +103,9 @@ test("parses comma-separated chat ids", () => {
   ]);
   assert.deepEqual(parseTelegramChatIds(",, ,"), []);
 });
-test("does not report success on Telegram rejection or network failure", async () => {
+test("does not report delivery on Telegram rejection or network failure", async () => {
+  // sendPartnership больше не бросает: сетевые сбои и проходящие отказы
+  // (429, 5xx) добираются ретраями диспетчера и свипером.
   for (const request of [
     async () => new Response('{"ok":false}'),
     async () => new Response("oops", { status: 502 }),
@@ -110,10 +113,46 @@ test("does not report success on Telegram rejection or network failure", async (
       throw new Error("network");
     },
   ]) {
-    await assert.rejects(
-      sendPartnership("fake-token", ["-123"], valid, "test-id", request),
+    const report = await sendPartnership(
+      "fake-token",
+      ["-123"],
+      valid,
+      "test-id",
+      request,
     );
+    assert.deepEqual(report, { deliveredTo: [], fatalTo: [] });
   }
+});
+test("classifies fatal chat errors: 403 and «chat not found» stop retries", () => {
+  assert.equal(isFatalTelegramChatError(403, undefined), true);
+  assert.equal(
+    isFatalTelegramChatError(400, "Bad Request: chat not found"),
+    true,
+  );
+  assert.equal(isFatalTelegramChatError(400, "chat not Found"), true);
+  assert.equal(isFatalTelegramChatError(400, "Bad Request: bad json"), false);
+  assert.equal(isFatalTelegramChatError(429, undefined), false);
+  assert.equal(isFatalTelegramChatError(undefined, undefined), false);
+});
+test("reports fatal chats from 403 responses", async () => {
+  const report = await sendPartnership(
+    "fake-token",
+    ["-123"],
+    valid,
+    "test-id",
+    async () =>
+      new Response(
+        '{"ok":false,"error_code":403,"description":"Forbidden: bot was blocked by the user"}',
+        { status: 403 },
+      ),
+  );
+  assert.deepEqual(report.deliveredTo, []);
+  assert.deepEqual(report.fatalTo, [
+    {
+      chatId: "-123",
+      description: "Forbidden: bot was blocked by the user",
+    },
+  ]);
 });
 test("limits attempts and expires windows", () => {
   for (let i = 0; i < 5; i++)

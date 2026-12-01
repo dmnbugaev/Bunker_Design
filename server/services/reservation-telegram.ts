@@ -3,10 +3,17 @@ import {
   recordTelegramAttempt,
   type StoredReservation,
 } from "./reservation-store";
-import { notifyStaffViaMoySklad } from "./moysklad-notify";
+import {
+  isFatalTelegramChatError,
+  logFatalChats,
+  telegramRetryDelayMs,
+  TELEGRAM_MAX_DELIVERY_ATTEMPTS,
+  type TelegramSendError,
+} from "./telegram";
+import { telegramSilenced } from "../utils/telegram-silence";
 
 /**
- * Telegram-уведомления о запросах на резерв (бот бот уведомлений сайта «Бункер»).
+ * Telegram-уведомления о запросах на резерв (бот уведомлений сайта «Бункер»).
  * Токен и список получателей существуют только в серверном окружении:
  * TELEGRAM_BOT_TOKEN и TELEGRAM_RESERVATION_CHAT_IDS (allowlist, через
  * запятую). Клиент не знает ни токен, ни chat_id и не может повлиять на
@@ -21,7 +28,6 @@ import { notifyStaffViaMoySklad } from "./moysklad-notify";
 
 const MAX_CHAT_IDS = 20;
 const SEND_TIMEOUT_MS = 10000;
-const MAX_DELIVERY_ATTEMPTS = 3;
 
 export function parseReservationChatIds(raw: string | undefined): string[] {
   return [
@@ -106,8 +112,13 @@ export async function deliverReservationMessage(
   chatIds: string[],
   text: string,
   request: typeof fetch = fetch,
-): Promise<{ deliveredTo: string[] }> {
+): Promise<{
+  deliveredTo: string[];
+  /** Чаты с фатальным отказом (403 / chat not found) — ретраи отключены. */
+  fatalTo: Array<{ chatId: string; description: string }>;
+}> {
   const deliveredTo: string[] = [];
+  const fatalTo: Array<{ chatId: string; description: string }> = [];
   const results = await Promise.allSettled(
     chatIds.map(async (chatId) => {
       let response: Response;
@@ -125,28 +136,34 @@ export async function deliverReservationMessage(
             signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
           },
         );
-      } catch (error) {
-        // Сетевой сбой — не приговор: туннель к Telegram с 20.11.2026
-        // мерцает (DPI пропускает ~1 соединение из 3), поэтому сетевые
-        // ошибки повторяются на уровне dispatch, как и прочие сбои.
-        throw new Error("telegram send failed", { cause: error });
+      } catch {
+        // Сетевой уровень (DNS/TCP/сброс туннеля). При флапе egress это
+        // проходящая ошибка — её доберут ретраи диспетчера и свипера.
+        return null;
       }
-      const result = (await response.json().catch(() => null)) as {
-        ok?: boolean;
-      } | null;
-      if (response.ok && result?.ok === true) return chatId;
-      // Недоступность одного чата не блокирует остальные.
-      throw new Error("telegram send failed");
+      const result = (await response.json().catch(() => null)) as
+        (TelegramSendError & { result?: unknown }) | null;
+      if (response.ok && result?.ok === true)
+        return { chatId, delivered: true, fatal: false, description: "" };
+      const fatal = isFatalTelegramChatError(
+        result?.error_code,
+        result?.description,
+      );
+      return {
+        chatId,
+        delivered: false,
+        fatal,
+        description: result?.description ?? `HTTP ${response.status}`,
+      };
     }),
   );
-  for (const result of results)
-    if (result.status === "fulfilled") deliveredTo.push(result.value);
-  return { deliveredTo };
-}
-
-function retryDelayMs(): number {
-  const value = Number(process.env.TELEGRAM_RETRY_DELAY_MS);
-  return Number.isFinite(value) && value >= 0 ? value : 60_000;
+  for (const result of results) {
+    if (result.status !== "fulfilled" || result.value === null) continue;
+    const { chatId, delivered, fatal, description } = result.value;
+    if (delivered) deliveredTo.push(chatId);
+    else if (fatal) fatalTo.push({ chatId, description });
+  }
+  return { deliveredTo, fatalTo };
 }
 
 function delay(ms: number): Promise<void> {
@@ -165,57 +182,96 @@ export async function dispatchReservationNotification(
   reservation: StoredReservation,
   request: typeof fetch = fetch,
 ): Promise<void> {
+  // Тестовое окружение (TELEGRAM_SILENT): ни отправок, ни задач —
+  // уведомления о заявках в тестах не уходят вовсе.
+  if (telegramSilenced()) {
+    console.info(
+      "Reservation telegram dispatch silenced for tests:",
+      reservation.publicId,
+    );
+    return;
+  }
   const token = reservationBotToken();
   const chatIds = parseReservationChatIds(
     process.env.TELEGRAM_RESERVATION_CHAT_IDS,
   );
-  // Без конфигурации бот молча пропускается (dev/тесты); запрос сохранён.
+  // Без конфигурации бот молча пропускается (dev/тесты); запрос сохранён
+  // и виден сотрудникам в инбоксе. Задачу в МойСклад не создаём — решение
+  // владельца 19.11.2026: задачи в МойСклад из заявок не создаются никогда.
   if (!token || chatIds.length === 0) {
-    await fallbackToMoySkladTask(reservation);
+    console.warn(
+      "Reservation telegram not configured — заявка только в инбоксе:",
+      reservation.publicId,
+    );
     return;
   }
   if (inFlight.has(reservation.id)) return;
   inFlight.add(reservation.id);
   try {
     const text = buildReservationMessage(reservation);
-    // С 20.11.2026 туннель к Telegram не блокируется целиком, а мерцает
-    // (~1 соединение из 3 доходит) — повторяются ВСЕ сбои, включая сетевые:
-    // одна упавшая попытка не значит, что не дойдёт следующая.
-    for (let attempt = 1; attempt <= MAX_DELIVERY_ATTEMPTS; attempt++) {
-      const { deliveredTo } = await deliverReservationMessage(
+    // Повтор доставки привязан к id: чаты, уже получившие сообщение по
+    // этой записи, не получают дубликат. Фатально отказавшие чаты (403 /
+    // chat not found) из ретраев исключены — повтор в них бессмыслен.
+    const delivered = new Set(reservation.telegramDelivery.deliveredTo);
+    const fatal = new Set(reservation.telegramDelivery.fatalTo ?? []);
+    for (
+      let attempt = 1;
+      attempt <= TELEGRAM_MAX_DELIVERY_ATTEMPTS;
+      attempt++
+    ) {
+      const missing = chatIds.filter(
+        (chatId) => !delivered.has(chatId) && !fatal.has(chatId),
+      );
+      if (missing.length === 0) break;
+      // deliverReservationMessage шлёт только в недоставленные чаты —
+      // успешные не получают дубликат.
+      const report = await deliverReservationMessage(
         token,
-        chatIds,
+        missing,
         text,
         request,
       );
-      await recordTelegramAttempt(reservation.id, deliveredTo);
-      if (deliveredTo.length > 0) return;
-      if (attempt < MAX_DELIVERY_ATTEMPTS) await delay(retryDelayMs());
+      logFatalChats(
+        "Reservation telegram:",
+        reservation.publicId,
+        report.fatalTo,
+        fatal,
+      );
+      await recordTelegramAttempt(
+        reservation.id,
+        report.deliveredTo,
+        report.fatalTo.map((entry) => entry.chatId),
+      );
+      for (const chatId of report.deliveredTo) delivered.add(chatId);
+      if (delivered.size === chatIds.length) return;
+      // Фатальные чаты не добираются повторами — не жжём ретраи впустую.
+      if (delivered.size + fatal.size === chatIds.length) break;
+      // Сетевые сбои при флапе туннеля лечатся повтором — не выходим.
+      if (delivered.size > 0)
+        console.warn(
+          `Reservation telegram delivery partial: ${reservation.publicId} ${delivered.size}/${chatIds.length}, повтор ${attempt}`,
+        );
+      if (attempt < TELEGRAM_MAX_DELIVERY_ATTEMPTS)
+        await delay(telegramRetryDelayMs(attempt));
     }
-    await fallbackToMoySkladTask(reservation);
-    // Без ПД и токена: только публичный номер запроса.
-    console.error(
-      "Reservation telegram delivery failed after retries:",
-      reservation.publicId,
+    // Недоставленное остаётся в хранилище и инбоксе /api/staff/inbox,
+    // добирает свипер telegram-redelivery. Задачу в МойСклад не создаём —
+    // решение владельца 19.11.2026: задачи в МойСклад из заявок не
+    // создаются никогда.
+    const pending = chatIds.filter(
+      (chatId) => !delivered.has(chatId) && !fatal.has(chatId),
     );
+    if (pending.length > 0)
+      // Без ПД и токена: только публичный номер запроса.
+      console.error(
+        `Reservation telegram delivery incomplete after retries: ${reservation.publicId} ${delivered.size}/${chatIds.length}`,
+      );
   } finally {
     inFlight.delete(reservation.id);
   }
 }
 
-/**
- * Резервный канал: хостинг продакшена блокирует api.telegram.org, поэтому
- * недоставленное уведомление становится задачей в МойСклад (API доступен).
- * Без токена МойСклад (dev/e2e) — молча пропускается.
- */
-async function fallbackToMoySkladTask(reservation: StoredReservation) {
-  const created = await notifyStaffViaMoySklad(
-    `Бункер · резерв ${reservation.publicId}`,
-    buildReservationMessage(reservation),
-  );
-  if (!created) return;
-  console.info(
-    "Reservation notification routed to MoySklad task:",
-    reservation.publicId,
-  );
+/** Доставка ещё идёт? — свипер до-доставки пропускает такие записи. */
+export function reservationDeliveryInFlight(id: string): boolean {
+  return inFlight.has(id);
 }
