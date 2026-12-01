@@ -634,6 +634,17 @@
   background: rgb(0 0 0 / 0.72);
   backdrop-filter: blur(4px);
 }
+/* Немодальное плавающее окно (напоминания): не в top-layer, не перекрывает
+   контент и не блокирует прокрутку — страница остаётся кликабельной. */
+.dialog--modeless {
+  position: fixed;
+  right: 1rem;
+  bottom: 1rem;
+  left: auto;
+  margin: 0;
+  width: min(25rem, calc(100% - 2rem));
+  z-index: 90;
+}
 .dialog__header,
 .dialog__body,
 .dialog__footer {

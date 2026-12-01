@@ -4,6 +4,8 @@ const props = withDefaults(
     title: string;
     menu?: boolean;
     drawer?: boolean;
+    /** Немодальное плавающее окно: не блокирует страницу (show вместо showModal). */
+    modeless?: boolean;
     dismissible?: boolean;
   }>(),
   { dismissible: true },
@@ -23,6 +25,12 @@ function sync() {
   const dialog = element.value;
   if (!dialog) return;
   if (open.value && !dialog.open) {
+    // Немодальные окна не перекрывают контент и не блокируют прокрутку:
+    // страница остаётся кликабельной (используется для мягких напоминаний).
+    if (props.modeless) {
+      dialog.show();
+      return;
+    }
     initiator =
       document.activeElement instanceof HTMLElement
         ? document.activeElement
@@ -47,6 +55,15 @@ function close() {
 function closed() {
   open.value = false;
   unlock();
+}
+/** Немодальное окно закрывается Escape нативно (cancel без preventDefault). */
+function onCancel(event: Event) {
+  if (props.modeless) return;
+  event.preventDefault();
+  close();
+}
+function onKeydown(event: KeyboardEvent) {
+  if (!props.modeless) trapFocus(event);
 }
 function trapFocus(event: KeyboardEvent) {
   if (event.key !== "Tab" || !element.value) return;
@@ -79,10 +96,14 @@ function trapFocus(event: KeyboardEvent) {
   <dialog
     ref="element"
     class="dialog"
-    :class="{ 'dialog--menu': menu, 'dialog--drawer': drawer }"
+    :class="{
+      'dialog--menu': menu,
+      'dialog--drawer': drawer,
+      'dialog--modeless': modeless,
+    }"
     :aria-labelledby="`${id}-title`"
-    @keydown="trapFocus"
-    @cancel.prevent="close"
+    @keydown="onKeydown"
+    @cancel="onCancel"
     @close="closed"
     @click="$event.target === element && close()"
   >

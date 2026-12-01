@@ -7,9 +7,14 @@
  * tests/legal.spec.ts).
  */
 export function useAgeConfirmed() {
+  // Домен из runtime config: на проде cookie живёт на .бункер-табак.рф,
+  // чтобы подтверждение 18+ действовало и на субдомене id.бункер-табак.рф
+  // (вход).
+  const domain = useRuntimeConfig().public.cookieDomain || undefined;
   const ageCookie = useCookie<boolean | null>("bunker-age-confirmed", {
     maxAge: 60 * 60 * 24 * 365,
     sameSite: "lax",
+    domain,
   });
   return useState("age-confirmed", () => ageCookie.value === true);
 }

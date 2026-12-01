@@ -4,9 +4,23 @@ import { validateLogin } from "~~/shared/utils/account";
 
 usePageSeo(
   "Вход в личный кабинет",
-  "Войдите по номеру телефона и паролю, чтобы увидеть бонусы и личные данные.",
+  "Войдите по номеру телефона, чтобы увидеть бонусы и личные данные.",
 );
-const form = reactive({ phone: "", password: "" });
+
+type Step = "phone" | "password" | "code" | "contact";
+const step = ref<Step>("phone");
+const {
+  state: contactState,
+  deepLink: contactLink,
+  challengeId: contactChallenge,
+  failure: contactFailure,
+  start: contactStart,
+  reset: contactReset,
+} = useContactShare();
+const phone = ref("");
+const password = ref("");
+const code = ref("");
+const challengeId = ref("");
 const errors = ref<Record<string, string>>({});
 const failure = ref("");
 const pending = ref(false);
@@ -20,30 +34,62 @@ const target = computed(() => {
     : "/account";
 });
 
-async function submit() {
-  if (pending.value) return;
-  failure.value = "";
-  const validation = validateLogin(form);
-  errors.value = validation.errors;
-  if (!validation.valid) {
-    await nextTick();
+async function finishLogin(user: SessionUser) {
+  setSessionUser(user);
+  // Только технический факт успешного входа: без телефона, имени и
+  // иных персональных данных.
+  trackEvent("account_login_success");
+  await afterAuthNavigate(target.value);
+}
+
+interface LoginResponse {
+  status: "ok" | "code_required" | "2fa_required";
+  user?: SessionUser;
+  challengeId?: string;
+  delivered?: boolean;
+  fatal?: boolean;
+}
+
+function describeError(statusCode: number | undefined, message?: string) {
+  if (statusCode === 429)
+    return "Слишком много попыток. Попробуйте через 15 минут.";
+  return message ?? "Неверный телефон или пароль.";
+}
+
+async function callApi(path: string, body: Record<string, string>) {
+  return $fetch<LoginResponse>(path, { method: "POST", body, retry: 0 });
+}
+
+function focusInvalid() {
+  nextTick(() => {
     formElement.value
       ?.querySelector<HTMLElement>('[aria-invalid="true"]')
       ?.focus();
+  });
+}
+
+// Шаг 1: телефон → пароль или код.
+async function submitPhone() {
+  if (pending.value) return;
+  failure.value = "";
+  errors.value = /^\+?[\d\s()-]{10,}$/.test(phone.value.trim())
+    ? {}
+    : { phone: "Укажите телефон в формате +7 (999) 123-45-67." };
+  if (Object.keys(errors.value).length) {
+    focusInvalid();
     return;
   }
   pending.value = true;
   try {
-    const response = await $fetch<{ user: SessionUser }>("/api/auth/login", {
-      method: "POST",
-      body: validation.data,
-      retry: 0,
-    });
-    setSessionUser(response.user);
-    // Только технический факт успешного входа: без телефона, имени и
-    // иных персональных данных.
-    trackEvent("account_login_success");
-    await navigateTo(target.value);
+    const mode = await $fetch<{ mode: "password" | "code" }>(
+      "/api/auth/login/identify",
+      { method: "POST", body: { phone: phone.value.trim() }, retry: 0 },
+    );
+    if (mode.mode === "code") {
+      await requestCode();
+      return;
+    }
+    step.value = "password";
   } catch (error) {
     const response = error as {
       statusCode?: number;
@@ -51,13 +97,198 @@ async function submit() {
     };
     if (response.statusCode === 422 && response.data?.data?.errors)
       errors.value = response.data.data.errors;
-    failure.value =
-      response.statusCode === 429
-        ? "Слишком много попыток входа. Попробуйте через 15 минут."
-        : (response.data?.data?.message ?? "Неверный телефон или пароль.");
+    failure.value = describeError(
+      response.statusCode,
+      response.data?.data?.message,
+    );
   } finally {
     pending.value = false;
   }
+}
+
+// Шаг 2а: кодовый вход (passwordless) и шаг 2б: пароль → 2FA.
+// Без guard по pending: submitPhone вызывает это с уже поднятым pending.
+async function requestCode() {
+  failure.value = "";
+  pending.value = true;
+  try {
+    const response = await callApi("/api/auth/login", {
+      phone: phone.value.trim(),
+    });
+    if (response.status === "code_required") {
+      challengeId.value = response.challengeId ?? "";
+      step.value = "code";
+      startResendTimer();
+      if (response.delivered === false)
+        failure.value =
+          "Не удалось отправить код. Проверьте чат с ботом и отправите ещё раз.";
+    }
+  } catch (error) {
+    const response = error as {
+      statusCode?: number;
+      data?: { data?: { errors?: Record<string, string>; message?: string } };
+    };
+    if (response.statusCode === 422 && response.data?.data?.errors)
+      errors.value = response.data.data.errors;
+    failure.value = describeError(
+      response.statusCode,
+      response.data?.data?.message,
+    );
+  } finally {
+    pending.value = false;
+  }
+}
+
+async function submitPassword() {
+  if (pending.value) return;
+  failure.value = "";
+  const validation = validateLogin({
+    phone: phone.value,
+    password: password.value,
+  });
+  errors.value = validation.errors;
+  if (!validation.valid) {
+    focusInvalid();
+    return;
+  }
+  pending.value = true;
+  try {
+    const response = await callApi("/api/auth/login", {
+      phone: validation.data.phone,
+      password: validation.data.password,
+    });
+    if (response.status === "ok" && response.user) {
+      await finishLogin(response.user);
+      return;
+    }
+    if (response.status === "2fa_required") {
+      challengeId.value = response.challengeId ?? "";
+      step.value = "code";
+      startResendTimer();
+      if (response.delivered === false)
+        failure.value =
+          "Не удалось отправить код. Проверьте чат с ботом и отправите ещё раз.";
+    }
+  } catch (error) {
+    const response = error as {
+      statusCode?: number;
+      data?: { data?: { errors?: Record<string, string>; message?: string } };
+    };
+    if (response.statusCode === 422 && response.data?.data?.errors)
+      errors.value = response.data.data.errors;
+    failure.value = describeError(
+      response.statusCode,
+      response.data?.data?.message,
+    );
+  } finally {
+    pending.value = false;
+  }
+}
+
+// Шаг 2в: вход через Telegram (шаринг номера) — код без ввода телефона.
+async function startTelegramLogin() {
+  if (contactState.value === "waiting") return;
+  const started = await contactStart("login");
+  if (started) step.value = "contact";
+}
+
+watch(contactState, (value) => {
+  if (value === "ready") {
+    challengeId.value = contactChallenge.value;
+    step.value = "code";
+    startResendTimer();
+    contactReset();
+  } else if (value === "expired") {
+    failure.value = contactFailure.value;
+    backToPhone();
+  } else if (value === "failed") {
+    // Отказ бота показываем на месте (nonce уже закрыт) — пользователь
+    // жмёт «Назад» и пробует другой способ.
+    failure.value = contactFailure.value;
+    contactReset();
+  }
+});
+
+// Шаг 3: код из Telegram.
+const resendSeconds = ref(0);
+let resendTimer: ReturnType<typeof setInterval> | undefined;
+function startResendTimer() {
+  resendSeconds.value = 60;
+  if (resendTimer) clearInterval(resendTimer);
+  resendTimer = setInterval(() => {
+    resendSeconds.value -= 1;
+    if (resendSeconds.value <= 0 && resendTimer) clearInterval(resendTimer);
+  }, 1000);
+}
+onBeforeUnmount(() => resendTimer && clearInterval(resendTimer));
+
+async function submitCode() {
+  if (pending.value) return;
+  failure.value = "";
+  errors.value = /^\d{6}$/.test(code.value.trim())
+    ? {}
+    : { code: "Код — шесть цифр." };
+  if (Object.keys(errors.value).length) {
+    focusInvalid();
+    return;
+  }
+  pending.value = true;
+  try {
+    const response = await callApi("/api/auth/login/verify", {
+      challengeId: challengeId.value,
+      code: code.value.trim(),
+    });
+    if (response.status === "ok" && response.user) {
+      await finishLogin(response.user);
+      return;
+    }
+    failure.value = "Неверный код.";
+  } catch (error) {
+    const response = error as {
+      statusCode?: number;
+      data?: { data?: { errors?: Record<string, string>; message?: string } };
+    };
+    if (response.statusCode === 422 && response.data?.data?.errors)
+      errors.value = response.data.data.errors;
+    failure.value = describeError(
+      response.statusCode,
+      response.data?.data?.message,
+    );
+  } finally {
+    pending.value = false;
+  }
+}
+
+async function resendCode() {
+  if (pending.value || resendSeconds.value > 0) return;
+  failure.value = "";
+  pending.value = true;
+  try {
+    await $fetch("/api/auth/login/resend", {
+      method: "POST",
+      body: { challengeId: challengeId.value },
+      retry: 0,
+    });
+    startResendTimer();
+  } catch (error) {
+    const response = error as {
+      statusCode?: number;
+      data?: { data?: { message?: string } };
+    };
+    failure.value = response.data?.data?.message ?? "Не удалось отправить код.";
+  } finally {
+    pending.value = false;
+  }
+}
+
+function backToPhone() {
+  contactReset();
+  step.value = "phone";
+  password.value = "";
+  code.value = "";
+  challengeId.value = "";
+  errors.value = {};
+  failure.value = "";
 }
 </script>
 
@@ -75,49 +306,157 @@ async function submit() {
       </div>
       <section class="auth-card" aria-label="Форма входа">
         <form
+          v-if="step !== 'contact'"
           ref="formElement"
           class="auth-form"
           novalidate
           :aria-busy="pending"
-          @submit.prevent="submit"
+          @submit.prevent="
+            step === 'phone'
+              ? submitPhone()
+              : step === 'password'
+                ? submitPassword()
+                : submitCode()
+          "
         >
           <fieldset :disabled="pending" class="auth-fields">
-            <legend class="sr-only">Телефон и пароль</legend>
-            <UiField
-              v-model="form.phone"
-              label="Телефон"
-              name="phone"
-              type="tel"
-              autocomplete="tel"
-              placeholder="+7 (999) 123-45-67"
-              required
-              maxlength="32"
-              :error="errors.phone"
-            />
-            <UiField
-              v-model="form.password"
-              label="Пароль"
-              name="password"
-              type="password"
-              autocomplete="current-password"
-              placeholder="••••••••"
-              required
-              maxlength="128"
-              :error="errors.password"
-            />
+            <legend class="sr-only">
+              {{
+                step === "phone"
+                  ? "Телефон"
+                  : step === "password"
+                    ? "Телефон и пароль"
+                    : "Код из Telegram"
+              }}
+            </legend>
+            <template v-if="step === 'phone'">
+              <UiField
+                v-model="phone"
+                label="Телефон"
+                name="phone"
+                type="tel"
+                autocomplete="tel"
+                placeholder="+7 (999) 123-45-67"
+                required
+                maxlength="32"
+                :error="errors.phone"
+              />
+            </template>
+            <template v-else-if="step === 'password'">
+              <p class="auth-step-note">
+                {{ phone }} ·
+                <button type="button" class="text-link" @click="backToPhone">
+                  Изменить
+                </button>
+              </p>
+              <UiField
+                v-model="password"
+                label="Пароль"
+                name="password"
+                type="password"
+                autocomplete="current-password"
+                placeholder="••••••••"
+                required
+                maxlength="128"
+                :error="errors.password"
+              />
+            </template>
+            <template v-else>
+              <p class="auth-step-note">
+                Код отправлен в чат бота <strong>@bunker_app_bot</strong>.
+              </p>
+              <UiField
+                v-model="code"
+                label="Код из Telegram"
+                name="code"
+                type="text"
+                inputmode="numeric"
+                autocomplete="one-time-code"
+                placeholder="000000"
+                required
+                maxlength="6"
+                :error="errors.code"
+              />
+              <p class="field__help">
+                <button
+                  type="button"
+                  class="text-link"
+                  :disabled="pending || resendSeconds > 0"
+                  @click="resendCode"
+                >
+                  {{
+                    resendSeconds > 0
+                      ? `Отправить ещё раз (через ${resendSeconds} с)`
+                      : "Отправить ещё раз"
+                  }}
+                </button>
+              </p>
+            </template>
           </fieldset>
           <p v-if="failure" role="alert" class="auth-failure">
             {{ failure }}
           </p>
           <div class="auth-actions">
             <UiButton type="submit" size="large" :loading="pending">{{
-              pending ? "Входим…" : "Войти"
+              pending
+                ? "Проверяем…"
+                : step === "phone"
+                  ? "Продолжить"
+                  : step === "password"
+                    ? "Войти"
+                    : "Подтвердить код"
             }}</UiButton>
-            <NuxtLink to="/register" class="auth-switch"
-              >Нет аккаунта? Зарегистрироваться</NuxtLink
-            >
+            <template v-if="step === 'phone'">
+              <p class="auth-or"><span>или</span></p>
+              <UiButton
+                variant="secondary"
+                size="large"
+                class="auth-telegram"
+                @click.prevent="startTelegramLogin"
+                >Войти через Telegram</UiButton
+              >
+              <p class="auth-switch auth-links">
+                <NuxtLink to="/register">Регистрация</NuxtLink>
+                <span aria-hidden="true">·</span>
+                <NuxtLink
+                  :to="`/reset-password?redirect=${encodeURIComponent(target)}`"
+                  >Забыли пароль?</NuxtLink
+                >
+              </p>
+            </template>
+            <template v-else-if="step === 'password'">
+              <p class="auth-switch auth-links">
+                <NuxtLink
+                  :to="`/reset-password?redirect=${encodeURIComponent(target)}`"
+                  >Забыли пароль?</NuxtLink
+                >
+              </p>
+            </template>
           </div>
         </form>
+
+        <div v-else class="auth-form" aria-live="polite">
+          <p class="auth-step-note">
+            Нажмите «Поделиться номером» в открывшемся чате — код входа придёт
+            туда же.
+          </p>
+          <div class="auth-actions">
+            <a
+              class="button button--large"
+              :href="contactLink"
+              target="_blank"
+              rel="noopener"
+              >Открыть Telegram</a
+            >
+            <UiButton variant="secondary" @click="backToPhone">Назад</UiButton>
+          </div>
+          <p v-if="failure" role="alert" class="auth-failure">
+            {{ failure }}
+          </p>
+          <p class="caption auth-waiting" role="status">
+            {{ contactState === "waiting" ? "Ждём подтверждения…" : "" }}
+          </p>
+        </div>
       </section>
     </div>
   </UiContainer>

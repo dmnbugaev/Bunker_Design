@@ -33,18 +33,23 @@ function tokenId(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
 
+// Single-flight первой загрузки: два параллельных readFile при холодном
+// старте создали бы два независимых кеша, и запись в «проигравший»
+// терялась бы (параллельные входы на свежем сервере).
+let loading: Promise<SessionFile> | undefined;
+
 async function load(): Promise<SessionFile> {
   if (file) return file;
-  try {
-    const parsed = JSON.parse(
-      await readFile(SESSIONS_FILE, "utf8"),
-    ) as SessionFile;
-    file = Array.isArray(parsed.sessions)
-      ? parsed
-      : { version: 1, sessions: [] };
-  } catch {
-    file = { version: 1, sessions: [] };
-  }
+  const pending = (loading ??= readFile(SESSIONS_FILE, "utf8").then(
+    (raw): SessionFile => {
+      const parsed = JSON.parse(raw) as SessionFile;
+      return Array.isArray(parsed.sessions)
+        ? parsed
+        : { version: 1, sessions: [] };
+    },
+    (): SessionFile => ({ version: 1, sessions: [] }),
+  ));
+  file = await pending;
   return file;
 }
 
@@ -95,6 +100,20 @@ export async function deleteSession(token: string): Promise<void> {
   const before = data.sessions.length;
   data.sessions = data.sessions.filter(
     (session) => session.id !== id && session.expiresAt > now,
+  );
+  if (data.sessions.length !== before) await persist(data);
+}
+
+/**
+ * Полная инвалидация сессий пользователя: после сброса пароля все
+ * прежние входы теряют силу (чужие устройства разлогиниваются).
+ */
+export async function deleteUserSessions(userId: string): Promise<void> {
+  const data = await load();
+  const now = Date.now();
+  const before = data.sessions.length;
+  data.sessions = data.sessions.filter(
+    (session) => session.userId !== userId && session.expiresAt > now,
   );
   if (data.sessions.length !== before) await persist(data);
 }

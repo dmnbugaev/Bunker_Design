@@ -482,6 +482,7 @@ test("owner home address, adult-shop tagline and MoySklad captions are absent", 
     "/used",
     "/login",
     "/register",
+    "/reset-password",
   ]) {
     await page.goto(path);
     const text = await page.locator("body").innerText();

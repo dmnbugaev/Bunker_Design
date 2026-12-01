@@ -1,7 +1,10 @@
 import { defineConfig, devices } from "@playwright/test";
 import { resolve } from "node:path";
 
-const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? "http://127.0.0.1:3000";
+// Свой порт для e2e-сервера: 3000 на машине владельца обычно занят
+// параллельным проектом ProHook — тесты обязаны поднимать СВОЙ сервер
+// (реальное окружение с чужими/промышленными ключами исключено).
+const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? "http://127.0.0.1:3100";
 
 // Cookie-согласие «только необходимые» предустановлено всем контекстам:
 // баннер согласия закрывает нижнюю часть экрана на каждой странице и
@@ -74,6 +77,7 @@ export default defineConfig({
       SESSION_COOKIE_INSECURE: "1",
       AUTH_RATE_LIMIT_REGISTER: "1000",
       AUTH_RATE_LIMIT_LOGIN: "1000",
+      AUTH_RATE_LIMIT_RESET: "1000",
       RESERVATION_RATE_LIMIT_MAX: "1000",
       // Капча и Telegram-уведомления в e2e отключены; их логика покрыта
       // unit-тестами (tests/reservation.test.mjs). Telegram-ключи теперь
@@ -84,8 +88,24 @@ export default defineConfig({
       TELEGRAM_RESERVATION_CHAT_IDS: "",
       NUXT_TELEGRAM_BOT_TOKEN: "",
       NUXT_TELEGRAM_CHAT_ID: "",
+      // 2FA/привязка Telegram: токен бота затёрт (отправки кодов уходят в
+      // silence-заглушку), сервисный секрет — известное тестовое значение
+      // (спеки играют роль бота на /api/internal/telegram/link), коды входа
+      // фиксированные — работают только под TELEGRAM_SILENT=1. Cookie-
+      // домен не задаём (127.0.0.1 host-only). AUTH_TEST_LEGACY_REGISTER
+      // разрешает регистрацию с паролем — так спеки легаси-входа, бонусов
+      // и резерва остаются воспроизводимыми (в проде переменной нет).
+      TELEGRAM_APP_BOT_TOKEN: "",
+      TELEGRAM_LINK_SECRET: "e2e-telegram-link-secret",
+      SESSION_COOKIE_DOMAIN: "",
+      NUXT_PUBLIC_COOKIE_DOMAIN: "",
+      AUTH_TEST_FIXED_CODE: "123456",
+      AUTH_TEST_LEGACY_REGISTER: "1",
     },
-    reuseExistingServer: !process.env.CI && !process.env.PLAYWRIGHT_BASE_URL,
+    // Всегда поднимаем собственный сервер: переиспользование чужого dev
+    // (с реальными ключами из .env — отправка заявок!) или соседнего проекта
+    // на 3000 молча направляло бы тесты не туда. Занятый порт — громкий отказ.
+    reuseExistingServer: false,
     timeout: 120000,
   },
 });

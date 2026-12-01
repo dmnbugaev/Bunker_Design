@@ -15,9 +15,13 @@ import {
 } from "~~/shared/analytics/consent";
 
 export function useConsentSettings() {
+  // Домен из runtime config: решение по cookie действует на всём домене,
+  // включая субдомен id.бункер-табак.рф (страницы входа/регистрации).
+  const domain = useRuntimeConfig().public.cookieDomain || undefined;
   const cookie = useCookie<ConsentState | null>(CONSENT_COOKIE_NAME, {
     maxAge: CONSENT_COOKIE_MAX_AGE,
     sameSite: "lax",
+    domain,
   });
   const decision = useState<ConsentState | null>(
     "cookie-consent-decision",
@@ -41,7 +45,24 @@ export function useConsentSettings() {
       .split(";")
       .map((part) => part.split("=")[0]?.trim())
       .filter((name): name is string => !!name && name.startsWith("_ym_"));
+    // Метрика ставит идентификаторы на корневой домен (.бункер-табак.рф),
+    // чтобы visitor был общий с лендингом и Mini App: удаляем и вариант с
+    // атрибутом Domain, и host-only (браузер хранит их как разные cookie).
+    // Для IP/localhost атрибут Domain недопустим — там только host-only.
+    const host = window.location.hostname.trim().toLowerCase();
+    const isRegistrable =
+      !host.startsWith("127.") &&
+      host !== "localhost" &&
+      !host.endsWith(".localhost") &&
+      host !== "[::1]" &&
+      host !== "::1";
+    const registrable = isRegistrable
+      ? host.split(".").slice(-2).join(".")
+      : "";
     for (const name of names) {
+      if (registrable) {
+        document.cookie = `${name}=; Max-Age=0; path=/; domain=${registrable}`;
+      }
       document.cookie = `${name}=; Max-Age=0; path=/`;
     }
   }

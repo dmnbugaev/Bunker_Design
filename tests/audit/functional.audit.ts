@@ -103,13 +103,16 @@ test.describe("mobile interaction audit", () => {
     const reject = banner.getByRole("button", { name: "Закрыть" });
     if (await reject.isVisible()) await reject.click();
     const form = page.locator("form");
-    await form.getByRole("button", { name: /войти/i }).click();
+    // Первый шаг входа — телефон, кнопка «Продолжить» (дальше пароль или
+    // код; «Войти» появляется только на шаге пароля).
+    await form.getByRole("button", { name: "Продолжить" }).click();
     // Ошибки валидации помещаются в 320px
     await expect(
       page.locator(".field-error, [role=alert]").first(),
     ).toBeVisible();
     await openPage(page, "/register");
-    await page.getByRole("button", { name: /создать|зарегистр/i }).click();
+    // Регистрация без пароля: первый шаг профиля — тоже «Продолжить».
+    await page.getByRole("button", { name: "Продолжить" }).click();
     await expect(
       page.locator(".field-error, [role=alert]").first(),
     ).toBeVisible();

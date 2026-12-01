@@ -21,12 +21,18 @@ const PUBLIC_ROUTES = [
   "/contacts",
   "/login",
   "/register",
+  "/reset-password",
   "/account",
 ];
 const CATALOG_ROUTES = /^\/(catalog|product|search)(?:\/|$)/;
+// Cookie-домен из runtime config (прод: .бункер-табак.рф punycode) —
+// подтверждение 18+ общее для основного домена и субдомена
+// id.бункер-табак.рф (вход).
+const cookieDomain = useRuntimeConfig().public.cookieDomain || undefined;
 const ageCookie = useCookie<boolean | null>("bunker-age-confirmed", {
   maxAge: 60 * 60 * 24 * 365,
   sameSite: "lax",
+  domain: cookieDomain,
 });
 const ageConfirmed = useAgeConfirmed();
 watch(ageConfirmed, (value) => {
@@ -62,7 +68,7 @@ const gated = computed(
 // до закрытия браузера); latch читается один раз при загрузке, чтобы метка
 // не подавляла собственный первый показ. Контент закрытых маршрутов
 // по-прежнему скрыт правилом `gated` выше — окно лишь спрашивает возраст.
-const AGE_MODAL_EXEMPT = ["/login", "/register", "/account"];
+const AGE_MODAL_EXEMPT = ["/login", "/register", "/reset-password", "/account"];
 const gateShownCookie = useCookie<boolean | null>("bunker-age-gate-shown");
 const gateSuppressed = ref(gateShownCookie.value === true);
 onMounted(() => {
@@ -94,7 +100,9 @@ watch(
       route.path !== "/partners" &&
       // Служебные страницы (кабинет, вход, регистрация) окном выбора
       // магазина не прерываем — оно ждёт перехода в каталог.
-      !["/account", "/login", "/register"].includes(route.path) &&
+      !["/account", "/login", "/register", "/reset-password"].includes(
+        route.path,
+      ) &&
       !store.value &&
       // Закрытое без выбора окно не открываем заново до конца сессии.
       !pickerDismissed.value
@@ -142,6 +150,8 @@ onBeforeUnmount(() => noticeTimer && clearTimeout(noticeTimer));
     </div>
     <AgeGate v-if="showAgeGate" v-model="ageConfirmed" />
     <StorePicker v-if="ageConfirmed || catalogRoute" />
+    <!-- Напоминание о 2FA — НЕмодальное: страницу не блокирует -->
+    <TwoFactorPrompt />
     <!-- Баннер согласия на cookie: до подтверждения 18+ не показываем,
          чтобы не складывать два поверхностных слоя поверх гейта. -->
     <!-- Баннер согласия на cookie: до подтверждения 18+ и пока открыто

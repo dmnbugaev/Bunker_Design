@@ -37,7 +37,11 @@ export default defineConfig({
       SESSION_COOKIE_INSECURE: "1",
       AUTH_RATE_LIMIT_REGISTER: "1000",
       AUTH_RATE_LIMIT_LOGIN: "1000",
+      AUTH_RATE_LIMIT_RESET: "1000",
       RESERVATION_RATE_LIMIT_MAX: "1000",
+      // 2FA-отправки в аудите не нужны и не должны дёргать сеть: жёсткий
+      // рубильник (см. server/utils/telegram-silence.ts).
+      TELEGRAM_SILENT: "1",
     },
     reuseExistingServer: !process.env.CI,
     timeout: 120000,

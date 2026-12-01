@@ -18,6 +18,7 @@ export default defineEventHandler((event) => {
 Disallow: /account
 Disallow: /login
 Disallow: /register
+Disallow: /reset-password
 Disallow: /reserve
 Disallow: /search
 Disallow: /api/

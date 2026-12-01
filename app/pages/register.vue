@@ -4,16 +4,20 @@ import { validateRegistration } from "~~/shared/utils/account";
 
 usePageSeo(
   "Регистрация",
-  "Создайте аккаунт Бункер: бонусы, личные данные и доступ к каталогу 18+.",
+  "Создайте аккаунт Бункер: бонусы, личные данные и доступ к каталогу 18+. Пароль не нужен — вход по коду из Telegram.",
 );
+
+// Регистрация без пароля (решение владельца 30.11.2026): профиль →
+// привязка Telegram через deep-link @bunker_app_bot → аккаунт создан,
+// вход дальше всегда по коду из чата.
+type Step = "profile" | "link";
+const step = ref<Step>("profile");
 const form = reactive({
   lastName: "",
   firstName: "",
   middleName: "",
   dateOfBirth: "",
   phone: "",
-  password: "",
-  passwordConfirm: "",
   consent: false,
 });
 const errors = ref<Record<string, string>>({});
@@ -45,6 +49,56 @@ function onBirthInput(value: string) {
   form.dateOfBirth = formatted;
 }
 
+const deepLink = ref("");
+const pendingId = ref("");
+let pollTimer: ReturnType<typeof setTimeout> | undefined;
+let pollDeadline = 0;
+
+function stopPolling() {
+  if (pollTimer) clearTimeout(pollTimer);
+  pollTimer = undefined;
+}
+onBeforeUnmount(stopPolling);
+
+// Поллинг статуса: бот подтверждает deep-link → сервер создаёт аккаунт
+// и открывает сессию в этом же браузере.
+async function pollStatus() {
+  if (step.value !== "link" || !pendingId.value) return;
+  try {
+    const status = await $fetch<{
+      status: "pending" | "created" | "expired";
+      user?: SessionUser;
+      message?: string;
+    }>("/api/auth/register/status", {
+      query: { id: pendingId.value },
+      retry: 0,
+    });
+    if (status.status === "created" && status.user) {
+      stopPolling();
+      setSessionUser(status.user);
+      // Только технический факт успешной регистрации: персональные данные
+      // (ФИО, телефон, дата рождения) в аналитику не передаются.
+      trackEvent("account_registration_success");
+      await afterAuthNavigate(target.value);
+      return;
+    }
+    if (status.status === "expired") {
+      stopPolling();
+      failure.value =
+        status.message ??
+        "Время на подтверждение истекло. Начните регистрацию заново.";
+      return;
+    }
+  } catch {
+    // Сетевая ошибка — не срываем поллинг, попробуем в следующем цикле.
+  }
+  if (Date.now() < pollDeadline) pollTimer = setTimeout(pollStatus, 2500);
+  else {
+    failure.value =
+      "Время на подтверждение истекло. Начните регистрацию заново.";
+  }
+}
+
 async function submit() {
   if (pending.value) return;
   failure.value = "";
@@ -59,16 +113,24 @@ async function submit() {
   }
   pending.value = true;
   try {
-    const response = await $fetch<{ user: SessionUser }>("/api/auth/register", {
+    const response = await $fetch<{
+      status: string;
+      pendingId: string;
+      deepLink: string;
+      expiresAt: number;
+    }>("/api/auth/register", {
       method: "POST",
       body: validation.data,
       retry: 0,
     });
-    setSessionUser(response.user);
-    // Только технический факт успешной регистрации: персональные данные
-    // (ФИО, телефон, дата рождения) в аналитику не передаются.
-    trackEvent("account_registration_success");
-    await navigateTo(target.value);
+    deepLink.value = response.deepLink;
+    pendingId.value = response.pendingId;
+    pollDeadline = Math.min(
+      response.expiresAt + 10_000,
+      Date.now() + 16 * 60 * 1000,
+    );
+    step.value = "link";
+    pollTimer = setTimeout(pollStatus, 2500);
   } catch (error) {
     const response = error as {
       statusCode?: number;
@@ -94,6 +156,14 @@ async function submit() {
     pending.value = false;
   }
 }
+
+function backToProfile() {
+  stopPolling();
+  step.value = "profile";
+  pendingId.value = "";
+  deepLink.value = "";
+  failure.value = "";
+}
 </script>
 
 <template>
@@ -104,11 +174,13 @@ async function submit() {
         <h1>Регистрация</h1>
         <p>
           Личный кабинет Бункер: бонусы за покупки, история запросов на резерв и
-          изображения товаров для совершеннолетних. Все поля обязательны.
+          изображения товаров для совершеннолетних. Пароль не нужен — вход по
+          коду из Telegram.
         </p>
       </div>
       <section class="auth-card" aria-label="Форма регистрации">
         <form
+          v-if="step === 'profile'"
           ref="formElement"
           class="auth-form"
           novalidate
@@ -172,38 +244,17 @@ async function submit() {
               maxlength="32"
               :error="errors.phone"
             />
-            <UiField
-              v-model="form.password"
-              label="Пароль"
-              name="password"
-              type="password"
-              autocomplete="new-password"
-              placeholder="Минимум 8 символов"
-              required
-              maxlength="128"
-              :error="errors.password"
-            />
-            <UiField
-              v-model="form.passwordConfirm"
-              label="Подтверждение пароля"
-              name="passwordConfirm"
-              type="password"
-              autocomplete="new-password"
-              placeholder="Повторите пароль"
-              required
-              maxlength="128"
-              :error="errors.passwordConfirm"
-            />
             <div>
               <UiCheckbox
                 v-model="form.consent"
                 name="consent"
                 required
-                label="Согласен(на) на обработку моих персональных данных (ФИО, дата рождения, телефон) для работы личного кабинета и бонусной программы."
+                label="Согласен(на) на обработку моих персональных данных (ФИО, дата рождения, телефон) для работы личного кабинета и бонусной программы, а также на отправку кодов входа в Telegram."
                 :aria-invalid="!!errors.consent"
               />
               <p class="field__help register-consent">
-                Текст согласия —
+                Коды входа доставляет бот @bunker_app_bot (сервисы Telegram
+                находятся за пределами РФ). Текст согласия —
                 <NuxtLink to="/personal-data"
                   >Согласие на обработку персональных данных</NuxtLink
                 >, подробности —
@@ -225,13 +276,40 @@ async function submit() {
           </p>
           <div class="auth-actions">
             <UiButton type="submit" size="large" :loading="pending">{{
-              pending ? "Регистрируем…" : "Зарегистрироваться"
+              pending ? "Регистрируем…" : "Продолжить"
             }}</UiButton>
             <NuxtLink to="/login" class="auth-switch"
               >Уже есть аккаунт? Войти</NuxtLink
             >
           </div>
         </form>
+
+        <div v-else class="auth-form" aria-live="polite">
+          <h2 class="link-title">Привяжите Telegram</h2>
+          <p class="auth-step-note">
+            Откроется чат бота — отправьте сообщение кнопкой
+            <strong>Start</strong>. Аккаунт создастся автоматически, и вы сразу
+            войдёте в кабинет. Коды входа дальше будут приходить в этот чат.
+          </p>
+          <div class="auth-actions">
+            <a
+              class="button button--large"
+              :href="deepLink"
+              target="_blank"
+              rel="noopener"
+              >Открыть Telegram</a
+            >
+            <UiButton variant="secondary" size="large" @click="backToProfile"
+              >Назад</UiButton
+            >
+          </div>
+          <p v-if="failure" role="alert" class="auth-failure">
+            {{ failure }}
+          </p>
+          <p class="caption link-waiting" role="status">
+            Ждём подтверждения из Telegram…
+          </p>
+        </div>
       </section>
     </div>
   </UiContainer>

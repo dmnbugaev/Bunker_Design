@@ -24,6 +24,7 @@ const NOINDEX = [
   "/search",
   "/login",
   "/register",
+  "/reset-password",
   "/account",
   "/reserve",
   // Раздел «Б/у устройства» (Vape Express): продвижение устройств
@@ -52,6 +53,7 @@ test("robots.txt: гранулярные правила и Sitemap", async ({ re
     "/account",
     "/login",
     "/register",
+    "/reset-password",
     "/reserve",
     "/search",
     "/api/",

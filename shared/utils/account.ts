@@ -83,20 +83,7 @@ export function isAdult(dateOfBirth: string, today?: string): boolean {
   return day <= nowDay;
 }
 
-export interface RegistrationData {
-  lastName: string;
-  firstName: string;
-  middleName: string;
-  dateOfBirth: string;
-  phone: string;
-  password: string;
-  /** Дублируется в теле запроса: сервер сверяет совпадение сам. */
-  passwordConfirm: string;
-  consent: boolean;
-}
-
 const NAME_PATTERN = /^[\p{L}\p{M}][\p{L}\p{M}\s'’-]*$/u;
-
 function cleanName(value: unknown): string {
   return typeof value === "string" ? value.trim().replace(/\s+/g, " ") : "";
 }
@@ -110,12 +97,44 @@ function nameError(value: string, label: string): string | undefined {
 }
 
 /**
+ * Политика пароля (восстановление пароля и легаси-вход; регистрация новых
+ * аккаунтов идёт без пароля — только код из Telegram).
+ */
+export function passwordError(password: string): string | undefined {
+  if (password.length < 8) return "Пароль должен содержать минимум 8 символов.";
+  if (password.length > 128) return "Пароль: до 128 символов.";
+  if (!password.trim()) return "Пароль не может состоять из пробелов.";
+  return undefined;
+}
+
+/**
+ * Ошибка подтверждения пароля: повтор обязателен, значения должны совпадать.
+ */
+export function passwordConfirmError(
+  password: string,
+  passwordConfirm: string,
+): string | undefined {
+  if (!passwordConfirm) return "Повторите пароль.";
+  if (password !== passwordConfirm) return "Пароли не совпадают.";
+  return undefined;
+}
+
+/** Профиль без пароля: аккаунты создаются только с входом по коду Telegram. */
+export interface RegistrationProfile {
+  lastName: string;
+  firstName: string;
+  middleName: string;
+  dateOfBirth: string;
+  phone: string;
+  consent: boolean;
+}
+
+/**
  * Валидация регистрации. Используется и на клиенте (мгновенные подсказки),
- * и на сервере (источник истины). Пароль возвращается в data только для
- * передачи на свой сервер по same-origin запросу.
+ * и на сервере (источник истины).
  */
 export function validateRegistration(input: unknown): {
-  data: RegistrationData;
+  data: RegistrationProfile;
   errors: Record<string, string>;
   valid: boolean;
 } {
@@ -145,19 +164,6 @@ export function validateRegistration(input: unknown): {
   else if (dateOfBirth > new Date().toISOString().slice(0, 10))
     errors.dateOfBirth = "Дата рождения не может быть в будущем.";
 
-  const password = typeof raw.password === "string" ? raw.password : "";
-  if (password.length < 8)
-    errors.password = "Пароль должен содержать минимум 8 символов.";
-  else if (password.length > 128) errors.password = "Пароль: до 128 символов.";
-  else if (!password.trim())
-    errors.password = "Пароль не может состоять из пробелов.";
-  const passwordConfirm =
-    typeof raw.passwordConfirm === "string" ? raw.passwordConfirm : "";
-  if (!errors.password && password !== passwordConfirm)
-    errors.passwordConfirm = "Пароли не совпадают.";
-  if (!passwordConfirm && !errors.password)
-    errors.passwordConfirm = "Повторите пароль.";
-
   if (raw.consent !== true)
     errors.consent = "Подтвердите согласие на обработку персональных данных.";
 
@@ -168,8 +174,6 @@ export function validateRegistration(input: unknown): {
       middleName,
       dateOfBirth: dateOfBirth ?? "",
       phone: phone ?? "",
-      password,
-      passwordConfirm,
       consent: raw.consent === true,
     },
     errors,
@@ -216,6 +220,10 @@ export function toSessionUser(user: {
   middleName: string;
   dateOfBirth: string;
   moyskladCounterpartyId: string | null;
+  passwordHash?: string | null;
+  telegramChatId?: string | null;
+  telegramUsername?: string | null;
+  telegram2faEnabled?: boolean;
   createdAt: string;
 }): SessionUser {
   const adult = isAdult(user.dateOfBirth);
@@ -229,6 +237,12 @@ export function toSessionUser(user: {
     isAdult: adult,
     canViewProductImages: adult,
     loyaltyLinked: user.moyskladCounterpartyId != null,
+    hasPassword: user.passwordHash != null,
+    telegram2fa: {
+      linked: user.telegramChatId != null,
+      enabled: user.telegram2faEnabled !== false,
+      username: user.telegramUsername ?? null,
+    },
     createdAt: user.createdAt,
   };
 }

@@ -62,6 +62,12 @@ export default defineNuxtConfig({
       // переменной NUXT_PUBLIC_SITE_URL (см. docs/NEEDS-DATA.md).
       // Переменная окружения: NUXT_PUBLIC_SITE_URL.
       siteUrl: "https://bunker.example",
+      // Домен общих cookie (прод: .бункер-табак.рф в punycode): сессия,
+      // согласие на cookie и подтверждение 18+ действуют и на субдомене
+      // идентификации id.бункер-табак.рф.
+      // Переменная окружения: NUXT_PUBLIC_COOKIE_DOMAIN. Пусто (dev/e2e) —
+      // host-only cookie.
+      cookieDomain: "",
       // Яндекс.Метрика: auto — грузить счётчик только в production-сборке
       // на публичном домене; 0 — никогда; 1 — всегда (e2e-проверки
       // интеграции запускаются с 1 и блокируют сеть до mc.yandex.ru).

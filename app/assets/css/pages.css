@@ -4166,6 +4166,51 @@ button.text-link {
 .auth-failure {
   margin: 0;
 }
+/* Заметка шага (пароль/код/шаринг) и строка ссылок под формой. */
+.auth-step-note {
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+.auth-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  align-items: center;
+  min-height: 2.75rem; /* HIG 44: самостоятельные ссылки-действия */
+}
+.auth-links a {
+  text-decoration: underline;
+}
+/* Разделитель «или» между основным и альтернативным способом входа. */
+.auth-or {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-caption);
+}
+.auth-or::before,
+.auth-or::after {
+  content: "";
+  flex: 1;
+  border-top: var(--border-thin) solid var(--color-border-default);
+}
+.auth-waiting {
+  min-height: 1.2em;
+  margin: 0;
+}
+/* Шаг «Привяжите Telegram» регистрации. */
+.link-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--font-size-h4);
+  text-transform: uppercase;
+  letter-spacing: var(--tracking-heading);
+}
+.link-waiting {
+  margin: 0;
+}
 
 .register-consent {
   /* Блок — обычный абзац: сетка расчленяла текст и ссылки на отдельные
@@ -4332,6 +4377,56 @@ button.text-link {
   margin: 0;
   color: var(--color-text-primary);
   font-size: var(--font-size-body-sm);
+}
+
+/* ─── Безопасность (привязка Telegram, 2FA) ──────────────────────────── */
+/* Свой класс у блока Telegram в «Безопасности»: чтобы автотесты адресовали
+   «Личные данные» через .account-profile однозначно. */
+.security-profile {
+  display: grid;
+  gap: var(--space-2);
+}
+.security-profile dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--space-2) var(--space-6);
+  margin: 0;
+}
+.security-profile dt {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-body-sm);
+}
+.security-profile dd {
+  margin: 0;
+  color: var(--color-text-primary);
+  font-size: var(--font-size-body-sm);
+}
+.security-note {
+  margin: 0;
+  max-width: 60ch;
+}
+.security-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+.security-waiting {
+  margin: 0;
+}
+.security-error {
+  margin: 0;
+  color: var(--color-text-primary);
+  font-weight: var(--weight-medium, 500);
+}
+.security-toggle {
+  display: grid;
+  gap: var(--space-2);
+}
+.security-unlink {
+  display: grid;
+  gap: var(--space-4);
+  max-width: 26rem;
 }
 
 .account-inbox {
