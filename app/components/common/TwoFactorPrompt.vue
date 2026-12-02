@@ -20,21 +20,22 @@ const needsPrompt = computed(
 <template>
   <UiDialog
     :model-value="needsPrompt"
-    title="Подключите вход через Telegram"
+    title="Подключите Telegram"
     modeless
+    :autofocus-close="false"
     @update:model-value="dismissed = true"
   >
     <div class="twofa-prompt">
-      <p>
-        Привяжите Telegram — коды входа и восстановления пароля будут приходить
-        в чат бота <strong>@bunker_app_bot</strong>. Пока чат не привязан,
-        аккаунт защищён только паролем.
+      <p class="twofa-prompt__text">
+        Коды входа и восстановления пароля будут приходить в чат
+        <strong>@bunker_app_bot</strong>. Пока чат не привязан, аккаунт защищён
+        только паролем.
       </p>
       <div class="twofa-prompt__actions">
-        <NuxtLink to="/account#security" class="button">Подключить</NuxtLink>
-        <UiButton variant="secondary" @click="dismissed = true"
-          >Не сейчас</UiButton
+        <NuxtLink to="/account#security" class="button button--primary"
+          >Подключить</NuxtLink
         >
+        <UiButton variant="quiet" @click="dismissed = true">Не сейчас</UiButton>
       </div>
     </div>
   </UiDialog>
@@ -44,13 +45,31 @@ const needsPrompt = computed(
 .twofa-prompt {
   display: grid;
   gap: var(--space-5);
+  padding: var(--space-4) var(--space-5) var(--space-5);
 }
-.twofa-prompt p {
+.twofa-prompt__text {
   margin: 0;
+  max-width: none;
+  font-size: var(--font-size-body-sm);
   color: var(--color-text-secondary);
 }
+.twofa-prompt__text strong {
+  color: var(--color-text-primary);
+}
+/* Ряд действий, а не башня из двух полноширинных кнопок: «Подключить» —
+   акцент, «Не сейчас» — тихий уход. */
 .twofa-prompt__actions {
-  display: grid;
-  gap: var(--space-3);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+.twofa-prompt__actions .button {
+  margin: 0;
+}
+@media (max-width: 26rem) {
+  .twofa-prompt__actions .button {
+    flex: 1 1 auto;
+  }
 }
 </style>

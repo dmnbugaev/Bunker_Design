@@ -7,8 +7,14 @@ const props = withDefaults(
     /** Немодальное плавающее окно: не блокирует страницу (show вместо showModal). */
     modeless?: boolean;
     dismissible?: boolean;
+    /**
+     * Автофокус на крестике (управление фокусом в модальных окнах).
+     * У мягких немодальных напоминаний выключают: фокус-кольцо на
+     * крестике и кража фокуса у страницы не нужны.
+     */
+    autofocusClose?: boolean;
   }>(),
-  { dismissible: true },
+  { dismissible: true, autofocusClose: true },
 );
 const open = defineModel<boolean>({ default: false });
 const element = ref<HTMLDialogElement>();
@@ -113,7 +119,7 @@ function trapFocus(event: KeyboardEvent) {
         <UiIconButton
           v-if="dismissible"
           label="Закрыть"
-          autofocus
+          :autofocus="autofocusClose"
           @click="close"
         >
           <span aria-hidden="true">×</span>
