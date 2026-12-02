@@ -81,11 +81,14 @@ test.describe("mobile interaction audit", () => {
     await page.setViewportSize({ width: 375, height: 667 });
     await page.context().clearCookies();
     await page.goto("/catalog", { waitUntil: "load" });
-    // Каталогные маршруты не показывают модальный гейт (решение владельца
-    // 13.10.2026): вместо выдачи — inline-блок AgeNotice с той же кнопкой.
-    const notice = page.locator(".age-notice");
-    await expect(notice).toBeVisible();
-    await notice.getByRole("button", { name: "Мне 18 лет или больше" }).click();
+    // Модальный гейт открывается на первой странице сессии независимо от
+    // маршрута (паритет с ProHook, решение владельца 19.11.2026; плита
+    // 29.11.2026) — включая каталог: выдача скрыта до подтверждения.
+    const gate = page.getByRole("dialog", {
+      name: "Вам уже исполнилось 18 лет?",
+    });
+    await expect(gate).toBeVisible();
+    await gate.getByRole("button", { name: "Мне 18 лет или больше" }).click();
     await expect(page.locator(".product-card").first()).toBeVisible();
   });
 
