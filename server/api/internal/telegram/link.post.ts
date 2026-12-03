@@ -16,7 +16,6 @@ import {
   findUserByTelegramChatId,
   updateUser,
 } from "../../../services/user-store";
-import { findCounterpartyByPhone } from "../../../services/moysklad-counterparty";
 
 /**
  * Внутренний вызов Bunker_MiniApp → сайт: пользователь нажал Start
@@ -133,16 +132,8 @@ export default defineEventHandler(async (event) => {
   }
   await attachUserToChallenge(challenge.id, user.id);
   await attachChatToChallenge(challenge.id, chatId);
-  // Привязка к контрагенту «МойСклад» по телефону — best effort, как
-  // в прежней регистрации: контрагента заводит персонал при выпуске
-  // бонусной карты. В фикстурном режиме e2e живой API не вызывается.
-  if (!user.moyskladCounterpartyId && !process.env.MOYSKLAD_SNAPSHOT_PATH) {
-    const found = await findCounterpartyByPhone(user.phone);
-    if (found.ok && found.counterparty)
-      await updateUser(user.id, {
-        moyskladCounterpartyId: found.counterparty.id,
-      });
-  }
+  // Бонусная карта больше не привязывается на сайте: «Лоя» резолвит
+  // участника по телефону сети (интеграция декабря 2026).
   return {
     ok: true,
     message:

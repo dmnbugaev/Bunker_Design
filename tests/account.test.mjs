@@ -283,34 +283,34 @@ test("session store: token hashed on disk, expires, deleted", async () => {
   assert.equal(await sessionStore.getSession("nope"), undefined);
 });
 
-// ---- Бонусы «МойСклад»: чтение без настоящих запросов -------------------
+// ---- Бонусы «Лоя» (замена bonusPoints «МойСклад»): чтение без настоящих
+// запросов ------------------------------------------------------------
 
-const bonus = await jiti.import("../server/services/moysklad-bonus.ts");
+const loyalty = await jiti.import("../server/services/loyalty.ts");
 
-test("moysklad bonus: not configured without token", async () => {
+test("loyalty: not configured without token", async () => {
   const savedSnapshot = process.env.MOYSKLAD_SNAPSHOT_PATH;
   delete process.env.MOYSKLAD_SNAPSHOT_PATH;
-  delete process.env.NUXT_MOYSKLAD_TOKEN;
-  delete process.env.MOYSKLAD_TOKEN;
+  delete process.env.LOYALTY_API_TOKEN;
   try {
-    assert.equal(bonus.isBonusConfigured(), false);
-    assert.equal(bonus.isFixtureMode(), false);
-    const result = await bonus.getLoyaltySummary({ phone: "79876543211" });
+    assert.equal(loyalty.isLoyaltyConfigured(), false);
+    assert.equal(loyalty.isFixtureMode(), false);
+    const result = await loyalty.getLoyaltySummary({ phone: "79876543211" });
     assert.deepEqual(result, { ok: false, reason: "not-configured" });
   } finally {
     if (savedSnapshot) process.env.MOYSKLAD_SNAPSHOT_PATH = savedSnapshot;
   }
 });
 
-test("moysklad bonus: fixture mode serves deterministic test data", async () => {
+test("loyalty: fixture mode serves deterministic test data", async () => {
   const savedSnapshot = process.env.MOYSKLAD_SNAPSHOT_PATH;
   process.env.MOYSKLAD_SNAPSHOT_PATH = "./tests/fixtures/catalog.json";
   try {
-    assert.equal(bonus.isFixtureMode(), true);
-    const unknown = await bonus.getLoyaltySummary({ phone: "79991234567" });
+    assert.equal(loyalty.isFixtureMode(), true);
+    const unknown = await loyalty.getLoyaltySummary({ phone: "79991234567" });
     assert.equal(unknown.ok, true);
     assert.equal(unknown.summary, null);
-    const known = await bonus.getLoyaltySummary({ phone: "79000000001" });
+    const known = await loyalty.getLoyaltySummary({ phone: "79000000001" });
     assert.equal(known.ok, true);
     assert.equal(known.summary.balance, 500);
     assert.equal(known.summary.enrolled, true);
@@ -321,66 +321,69 @@ test("moysklad bonus: fixture mode serves deterministic test data", async () => 
   }
 });
 
-// ---- Контрагенты «МойСклад»: мок fetch вместо настоящих запросов ---------
-
-const counterparty = await jiti.import(
-  "../server/services/moysklad-counterparty.ts",
-);
-
-test("moysklad counterparty: search matches by phone digits only", async () => {
-  process.env.MOYSKLAD_TOKEN = "test-token";
-  const originalFetch = globalThis.fetch;
-  const calls = [];
-  globalThis.fetch = async (url) => {
-    calls.push(String(url));
-    return new Response(
-      JSON.stringify({
-        rows: [
-          // Совпадение только по имени/коду — не считается находкой.
-          {
-            id: "aaaaaaaa-0000-4000-8000-000000000001",
-            name: "Иванов",
-            phone: "",
-          },
-          {
-            id: "bbbbbbbb-0000-4000-8000-000000000002",
-            name: "Тестовый покупатель",
-            phone: "+7 (900) 000-00-01",
-            bonusPoints: 500,
-            bonusProgram: {
-              meta: {
-                href: "https://api.moysklad.ru/api/remap/1.2/entity/bonusprogram/p1",
-              },
-            },
-          },
-        ],
-      }),
-    );
-  };
+test("loyalty: balance by phone maps the Loya response, token header set", async () => {
+  const savedSnapshot = process.env.MOYSKLAD_SNAPSHOT_PATH;
+  delete process.env.MOYSKLAD_SNAPSHOT_PATH;
+  process.env.LOYALTY_API_TOKEN = "test-service-token";
+  process.env.LOYALTY_API_URL = "https://loyalty.example";
   try {
-    const found =
-      await counterparty.findCounterpartyByPhone("+7 900 000-00-01");
-    assert.equal(found.ok, true);
-    assert.equal(found.counterparty?.name, "Тестовый покупатель");
-    assert.equal(found.counterparty?.bonusPoints, 500);
-    assert.ok(calls[0]?.includes("search="));
+    const summary = await loyalty.getLoyaltySummary({
+      phone: "79000000001",
+      fetchImpl: async (url, init) => {
+        assert.equal(
+          url,
+          "https://loyalty.example/v1/integrations/website/balance?tenantSlug=bunker&phone=79000000001",
+        );
+        assert.equal(init?.headers?.["X-Service-Token"], "test-service-token");
+        return new Response(
+          JSON.stringify({
+            balancePoints: 1250,
+            status: "active",
+            member: { lastName: "Смирнов", firstName: "Алексей" },
+            program: {
+              name: "Лоя",
+              earnRateRoublesToPoint: 33.3,
+              spendRatePointsToRouble: 1,
+              maxPaidRatePercents: 100,
+              earnWhileRedeeming: false,
+            },
+          }),
+        );
+      },
+    });
+    assert.equal(summary.ok, true);
+    assert.equal(summary.summary.memberName, "Смирнов Алексей");
+    assert.equal(summary.summary.balance, 1250);
+    assert.equal(summary.summary.enrolled, true);
+    assert.equal(summary.summary.terms.name, "Лоя");
+    assert.equal(summary.summary.terms.earnRateRoublesToPoint, 33.3);
   } finally {
-    globalThis.fetch = originalFetch;
-    delete process.env.MOYSKLAD_TOKEN;
+    if (savedSnapshot) process.env.MOYSKLAD_SNAPSHOT_PATH = savedSnapshot;
+    else delete process.env.MOYSKLAD_SNAPSHOT_PATH;
+    delete process.env.LOYALTY_API_TOKEN;
+    delete process.env.LOYALTY_API_URL;
   }
 });
 
-test("moysklad counterparty: failures map to ok:false / null without throw", async () => {
-  process.env.MOYSKLAD_TOKEN = "test-token";
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => new Response("boom", { status: 500 });
+test("loyalty: 404 means unlinked, failures map to unavailable", async () => {
+  const savedSnapshot = process.env.MOYSKLAD_SNAPSHOT_PATH;
+  delete process.env.MOYSKLAD_SNAPSHOT_PATH;
+  process.env.LOYALTY_API_TOKEN = "test-service-token";
   try {
-    const failed = await counterparty.findCounterpartyByPhone("79000000001");
-    assert.equal(failed.ok, false);
-    assert.equal(await counterparty.getCounterpartyById("nope"), null);
+    const missing = await loyalty.getLoyaltySummary({
+      phone: "79000000001",
+      fetchImpl: async () => new Response("Member not found", { status: 404 }),
+    });
+    assert.deepEqual(missing, { ok: true, summary: null });
+    const failed = await loyalty.getLoyaltySummary({
+      phone: "79000000001",
+      fetchImpl: async () => new Response("boom", { status: 500 }),
+    });
+    assert.deepEqual(failed, { ok: false, reason: "unavailable" });
   } finally {
-    globalThis.fetch = originalFetch;
-    delete process.env.MOYSKLAD_TOKEN;
+    if (savedSnapshot) process.env.MOYSKLAD_SNAPSHOT_PATH = savedSnapshot;
+    else delete process.env.MOYSKLAD_SNAPSHOT_PATH;
+    delete process.env.LOYALTY_API_TOKEN;
   }
 });
 

@@ -16,12 +16,7 @@ import {
   hashAuthSecret,
   telegramLinkDeepLink,
 } from "../../services/telegram-2fa";
-import {
-  createUser,
-  findUserByPhone,
-  updateUser,
-} from "../../services/user-store";
-import { findCounterpartyByPhone } from "../../services/moysklad-counterparty";
+import { createUser, findUserByPhone } from "../../services/user-store";
 
 /**
  * Регистрация. Пароля больше нет (решение владельца 30.11.2026): новый
@@ -85,19 +80,9 @@ export default defineEventHandler(async (event) => {
         statusMessage: "Invalid fields",
         data: { errors: { password: error } },
       });
-    let user = await createUser({ ...data, password });
-    // Привязка к контрагенту «МойСклад» по телефону — best effort:
-    // контрагента заводит персонал при выпуске бонусной карты. Сбой
-    // привязки регистрацию не ломает. В фикстурном режиме e2e живой API
-    // не вызывается.
-    if (!user.moyskladCounterpartyId && !process.env.MOYSKLAD_SNAPSHOT_PATH) {
-      const found = await findCounterpartyByPhone(user.phone);
-      if (found.ok && found.counterparty)
-        user =
-          (await updateUser(user.id, {
-            moyskladCounterpartyId: found.counterparty.id,
-          })) ?? user;
-    }
+    const user = await createUser({ ...data, password });
+    // Бонусная карта больше не привязывается на сайте: «Лоя» резолвит
+    // участника по телефону сети (интеграция декабря 2026).
     await startSession(event, user.id);
     return { status: "ok" as const, user: toSessionUser(user) };
   }
