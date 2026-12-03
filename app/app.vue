@@ -43,5 +43,10 @@ if (metrikaActive && analyticsAllowed.value && metrikaCounterId) {
 </script>
 
 <template>
-  <NuxtLayout><NuxtPage /></NuxtLayout>
+  <div>
+    <NuxtLayout><NuxtPage /></NuxtLayout>
+    <!-- Сезонный снегопад: декоративный слой без интерактивности,
+         включается по ежегодному расписанию (shared/season/snowfall.ts). -->
+    <SnowfallLayer />
+  </div>
 </template>
