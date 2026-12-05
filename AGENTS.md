@@ -79,7 +79,10 @@ build. Node 24 (часть unit-тестов тайминг-зависима и 
 
 ## Деплой
 
-**Прод (vapeserver, с 26.10.2026):** https://бункер-табак.рф (xn----8sbabcv8afu6axg.xn--p1ai).
+**Прод (vapeserver, с 26.10.2026):** приложение — https://web.бункер-табак.рф
+(web.xn----8sbabcv8afu6axg.xn--p1ai); apex https://бункер-табак.рф
+(xn----8sbabcv8afu6axg.xn--p1ai) — статический лендинг-маршрутизатор, Nuxt там
+не живёт (топология как у ProHook: apex-лендинг, приложение на web.*).
 Nuxt-сборка на порту 3001 за nginx + Let's Encrypt; systemd `bunker.service`,
 каталог /var/www/BunkerSite (git-checkout от
 github.com/dmnbugaev/Bunker_Design). Сервис и сборка — от `admin`
