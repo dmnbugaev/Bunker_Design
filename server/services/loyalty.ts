@@ -1,5 +1,5 @@
 /**
- * Бонусная программа «Лоя» — чтение баланса и правил (без записей).
+ * Бонусная программа «Лоя» — чтение баланса, прогресса и истории (без записей).
  * Заменила бонусы «МойСклад» (bonusPoints) в декабре 2026.
  *
  * Баланс личного кабинета читается из
@@ -29,6 +29,13 @@ export interface ProgramTerms {
   earnWhileRedeeming: boolean;
 }
 
+/** Ближайшее сгорание баллов (первый месяц с ненулевым остатком). */
+export interface ExpiringPoints {
+  points: number;
+  /** ISO-дата сгорания. */
+  expiresAt: string;
+}
+
 export interface LoyaltySummary {
   /** Имя участника («Фамилия Имя») — показывается в кабинете. */
   memberName: string;
@@ -37,6 +44,32 @@ export interface LoyaltySummary {
   /** Участник сети всегда участвует в программе. */
   enrolled: boolean;
   terms: ProgramTerms | null;
+  /** Статус счёта в «Лое» (active/…). */
+  accountStatus?: string;
+  /** Статус участника (active/blocked). */
+  memberStatus?: string;
+  /** Ключ тира («friend»/«insider»/«boss») — для лестницы статусов. */
+  tierKey?: string;
+  /** Название тира («Друг»/«Свой»/«Босс»). */
+  loyaltyLevel?: string;
+  /** Личный кешбэк текущего месяца, целые проценты. */
+  cashbackPercent?: number;
+  /** Прогресс до следующей ступени +1% (0..1); null — уже максимум. */
+  nextStepProgress?: number | null;
+  /** Ближайшее сгорание баллов, если есть активные лоты с дедлайном. */
+  expiring?: ExpiringPoints;
+}
+
+/** Одна операция по баллам из ledger «Лои» (для мини-истории в ЛК). */
+export interface LoyaltyHistoryItem {
+  id: string;
+  /** accrual | redemption | refund | adjustment | expire | import_opening. */
+  entryType: string;
+  /** Знаковая дельта баллов. */
+  points: number;
+  balanceAfter: number;
+  createdAt: string;
+  reason: string | null;
 }
 
 export function isLoyaltyConfigured(): boolean {
@@ -65,12 +98,67 @@ const FIXTURE_TERMS: ProgramTerms = {
 const FIXTURE_BONUS_PHONE = "79000000001";
 const FIXTURE_BONUS_BALANCE = 500;
 
+const FIXTURE_SUMMARY: LoyaltySummary = {
+  memberName: "Тестовый покупатель",
+  balance: FIXTURE_BONUS_BALANCE,
+  enrolled: true,
+  terms: FIXTURE_TERMS,
+  accountStatus: "active",
+  memberStatus: "active",
+  tierKey: "insider",
+  loyaltyLevel: "Свой",
+  cashbackPercent: 5,
+  nextStepProgress: 0.4,
+  expiring: { points: 120, expiresAt: "2027-01-01T00:00:00.000Z" },
+};
+
+const FIXTURE_HISTORY: LoyaltyHistoryItem[] = [
+  {
+    id: "fixture-1",
+    entryType: "accrual",
+    points: 150,
+    balanceAfter: 500,
+    createdAt: "2026-12-01T10:00:00.000Z",
+    reason: null,
+  },
+  {
+    id: "fixture-2",
+    entryType: "redemption",
+    points: -200,
+    balanceAfter: 350,
+    createdAt: "2026-11-28T10:00:00.000Z",
+    reason: null,
+  },
+];
+
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
 interface LoyaBalanceResponse {
   balancePoints?: number;
+  status?: string;
+  memberStatus?: string;
   member?: { firstName?: string | null; lastName?: string | null } | null;
+  progress?: {
+    tier?: { key?: string; name?: string } | null;
+    cashback?: { percent?: number; nextStepProgress?: number | null } | null;
+    expiry?: Array<{
+      earnedPeriod?: string;
+      points?: number;
+      expiresAt?: string;
+    }>;
+  };
   program?: ProgramTerms | null;
+}
+
+interface LoyaHistoryResponse {
+  items?: Array<{
+    id?: string;
+    entryType?: string;
+    points?: number;
+    balanceAfter?: number;
+    createdAt?: string;
+    reason?: string | null;
+  }>;
 }
 
 function apiUrl(): string {
@@ -87,10 +175,20 @@ function logFailure(context: string, error: unknown) {
   );
 }
 
+/** Ближайший месяц сгорания: первый в отсортированном «Лоей» списке. */
+function nearestExpiry(
+  expiry: NonNullable<LoyaBalanceResponse["progress"]>["expiry"],
+): ExpiringPoints | undefined {
+  const first = (expiry ?? [])[0];
+  const points = Number(first?.points ?? 0);
+  if (!first?.expiresAt || points <= 0) return undefined;
+  return { points, expiresAt: first.expiresAt };
+}
+
 /**
- * Бонусный профиль покупателя: баланс участника сети и термины программы.
- * Участника нет в «Лое» → ok:true, summary:null (карта оформляется в
- * магазине); сетевые проблемы → unavailable.
+ * Бонусный профиль покупателя: баланс участника сети, прогресс клуба и
+ * термины программы. Участника нет в «Лое» → ok:true, summary:null (карта
+ * оформляется в магазине); сетевые проблемы → unavailable.
  */
 export async function getLoyaltySummary(input: {
   phone: string;
@@ -101,15 +199,7 @@ export async function getLoyaltySummary(input: {
 > {
   if (isFixtureMode()) {
     if (input.phone !== FIXTURE_BONUS_PHONE) return { ok: true, summary: null };
-    return {
-      ok: true,
-      summary: {
-        memberName: "Тестовый покупатель",
-        balance: FIXTURE_BONUS_BALANCE,
-        enrolled: true,
-        terms: FIXTURE_TERMS,
-      },
-    };
+    return { ok: true, summary: { ...FIXTURE_SUMMARY } };
   }
   const token = process.env.LOYALTY_API_TOKEN?.trim();
   if (!token) return { ok: false, reason: "not-configured" };
@@ -128,17 +218,81 @@ export async function getLoyaltySummary(input: {
     const names = [body.member?.lastName, body.member?.firstName]
       .map((part) => (typeof part === "string" ? part.trim() : ""))
       .filter(Boolean);
-    return {
-      ok: true,
-      summary: {
-        memberName: names.join(" "),
-        balance: Math.trunc(Number(body.balancePoints ?? 0)) || 0,
-        enrolled: true,
-        terms: body.program ?? null,
-      },
+    const summary: LoyaltySummary = {
+      memberName: names.join(" "),
+      balance: Math.trunc(Number(body.balancePoints ?? 0)) || 0,
+      enrolled: true,
+      terms: body.program ?? null,
     };
+    if (typeof body.status === "string" && body.status)
+      summary.accountStatus = body.status;
+    if (typeof body.memberStatus === "string" && body.memberStatus)
+      summary.memberStatus = body.memberStatus;
+    const tier = body.progress?.tier;
+    if (typeof tier?.key === "string" && tier.key) summary.tierKey = tier.key;
+    if (typeof tier?.name === "string" && tier.name)
+      summary.loyaltyLevel = tier.name;
+    const cashback = body.progress?.cashback;
+    if (cashback && typeof cashback.percent === "number") {
+      summary.cashbackPercent = cashback.percent;
+      summary.nextStepProgress =
+        typeof cashback.nextStepProgress === "number"
+          ? cashback.nextStepProgress
+          : null;
+    }
+    const expiring = nearestExpiry(body.progress?.expiry);
+    if (expiring) summary.expiring = expiring;
+    return { ok: true, summary };
   } catch (error) {
     logFailure("balance fetch", error);
+    return { ok: false, reason: "unavailable" };
+  }
+}
+
+/**
+ * Последние операции по баллам участника (мини-история в ЛК).
+ * Та же модель доступа, что и у баланса: 404 → null, сбой → unavailable.
+ */
+export async function getLoyaltyHistory(input: {
+  phone: string;
+  limit?: number;
+  fetchImpl?: FetchLike;
+}): Promise<
+  | { ok: true; items: LoyaltyHistoryItem[] | null }
+  | { ok: false; reason: "not-configured" | "unavailable" }
+> {
+  if (isFixtureMode()) {
+    if (input.phone !== FIXTURE_BONUS_PHONE) return { ok: true, items: null };
+    return { ok: true, items: FIXTURE_HISTORY.map((item) => ({ ...item })) };
+  }
+  const token = process.env.LOYALTY_API_TOKEN?.trim();
+  if (!token) return { ok: false, reason: "not-configured" };
+  const fetchImpl = input.fetchImpl ?? fetch;
+  const limit = Math.min(100, Math.max(1, input.limit ?? 5));
+  try {
+    const response = await fetchImpl(
+      `${apiUrl()}/v1/integrations/website/history?tenantSlug=${TENANT_SLUG}&phone=${encodeURIComponent(input.phone)}&limit=${limit}`,
+      {
+        headers: { "X-Service-Token": token },
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      },
+    );
+    if (response.status === 404) return { ok: true, items: null };
+    if (!response.ok) throw new Error(`HTTP ${response.status} from history`);
+    const body = (await response.json()) as LoyaHistoryResponse;
+    const items: LoyaltyHistoryItem[] = (body.items ?? [])
+      .filter((entry) => typeof entry.id === "string")
+      .map((entry) => ({
+        id: entry.id as string,
+        entryType: String(entry.entryType ?? "adjustment"),
+        points: Number(entry.points ?? 0),
+        balanceAfter: Number(entry.balanceAfter ?? 0),
+        createdAt: String(entry.createdAt ?? ""),
+        reason: typeof entry.reason === "string" ? entry.reason : null,
+      }));
+    return { ok: true, items };
+  } catch (error) {
+    logFailure("history fetch", error);
     return { ok: false, reason: "unavailable" };
   }
 }

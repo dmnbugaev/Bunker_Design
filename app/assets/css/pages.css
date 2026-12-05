@@ -4359,6 +4359,230 @@ button.text-link {
   gap: var(--space-2);
 }
 
+/* Гемифицированная карта клуба «Лоя»: hero-баланс, кешбэк-метр, лестница
+   статусов, сгорание и мини-история. Всё на токенах тёмной темы. */
+.loyalty-card {
+  display: grid;
+  gap: var(--space-5);
+}
+.loyalty-hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-6);
+  border: var(--border-thin) solid var(--color-primary);
+  border-radius: var(--radius-lg);
+  background:
+    radial-gradient(
+      120% 160% at 100% 0%,
+      color-mix(in srgb, var(--color-primary) 22%, transparent),
+      transparent 60%
+    ),
+    var(--color-bg-secondary);
+  box-shadow: 0 0 32px color-mix(in srgb, var(--color-primary) 18%, transparent);
+}
+.loyalty-balance span {
+  font-size: var(--font-size-h4);
+  color: var(--color-text-secondary);
+  text-shadow: none;
+}
+.loyalty-hero__caption {
+  margin: var(--space-2) 0 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-body-sm);
+}
+.loyalty-tier-badge {
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-pill);
+  background: var(--color-primary);
+  color: var(--color-bg-primary);
+  font-family: var(--font-display);
+  font-size: var(--font-size-body-sm);
+  text-transform: uppercase;
+  letter-spacing: var(--tracking-heading);
+  box-shadow: 0 0 20px color-mix(in srgb, var(--color-primary) 45%, transparent);
+}
+.loyalty-blocked {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border: var(--border-thin) solid var(--color-warning);
+  border-radius: var(--radius-md);
+  color: var(--color-warning);
+  background: color-mix(in srgb, var(--color-warning) 8%, transparent);
+}
+.loyalty-grid {
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: 1fr;
+}
+@media (min-width: 48rem) {
+  .loyalty-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+.loyalty-widget {
+  padding: var(--space-5);
+  border: var(--border-thin) solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-secondary);
+}
+.loyalty-widget__title {
+  margin: 0 0 var(--space-3);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-caption);
+  text-transform: uppercase;
+  letter-spacing: var(--tracking-overline);
+}
+.loyalty-cashback {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--font-size-h2);
+  line-height: var(--line-heading);
+  color: var(--color-primary);
+  text-shadow: 0 0 20px
+    color-mix(in srgb, var(--color-primary) 35%, transparent);
+  font-variant-numeric: tabular-nums;
+}
+.loyalty-cashback span {
+  font-size: 0.55em;
+}
+.loyalty-progress {
+  margin-top: var(--space-4);
+  height: 10px;
+  border: var(--border-thin) solid var(--color-border-default);
+  border-radius: var(--radius-pill);
+  background: var(--color-bg-primary);
+  overflow: hidden;
+}
+.loyalty-progress__fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--color-primary) 65%, transparent),
+    var(--color-primary)
+  );
+  box-shadow: 0 0 12px color-mix(in srgb, var(--color-primary) 55%, transparent);
+  transition: width 700ms ease-out;
+}
+.loyalty-widget__hint {
+  margin: var(--space-3) 0 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-body-sm);
+}
+.loyalty-ladder {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-3);
+}
+.loyalty-ladder__step {
+  display: grid;
+  grid-template-columns: 28px 1fr;
+  grid-template-areas:
+    "dot name"
+    "dot hint";
+  column-gap: var(--space-3);
+  align-items: center;
+}
+.loyalty-ladder__dot {
+  grid-area: dot;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: var(--border-thin) solid var(--color-border-default);
+  border-radius: 50%;
+  background: var(--color-bg-primary);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-caption);
+  font-weight: 700;
+}
+.loyalty-ladder__name {
+  grid-area: name;
+  color: var(--color-text-secondary);
+  font-weight: 600;
+}
+.loyalty-ladder__hint {
+  grid-area: hint;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-caption);
+}
+.loyalty-ladder__step--done .loyalty-ladder__dot {
+  border-color: var(--color-success);
+  color: var(--color-success);
+}
+.loyalty-ladder__step--done .loyalty-ladder__name {
+  color: var(--color-text-primary);
+}
+.loyalty-ladder__step--current .loyalty-ladder__dot {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+  color: var(--color-bg-primary);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--color-primary) 55%, transparent);
+}
+.loyalty-ladder__step--current .loyalty-ladder__name {
+  color: var(--color-text-primary);
+  font-weight: 700;
+}
+.loyalty-expiry {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border: var(--border-thin) solid var(--color-warning);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--color-warning) 10%, transparent);
+  color: var(--color-text-primary);
+  font-size: var(--font-size-body-sm);
+}
+.loyalty-expiry strong {
+  color: var(--color-warning);
+}
+.loyalty-history ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+}
+.loyalty-history li {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-top: var(--border-thin) solid var(--color-border-default);
+}
+.loyalty-history li:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+.loyalty-history__label {
+  flex: 1;
+  min-width: 0;
+  color: var(--color-text-primary);
+  font-size: var(--font-size-body-sm);
+}
+.loyalty-history__date {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-caption);
+  white-space: nowrap;
+}
+.loyalty-history__points {
+  color: var(--color-text-secondary);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.loyalty-history__points--plus {
+  color: var(--color-success);
+}
+@media (prefers-reduced-motion: reduce) {
+  .loyalty-progress__fill {
+    transition: none;
+  }
+}
+
 .account-profile {
   display: grid;
   gap: var(--space-2);

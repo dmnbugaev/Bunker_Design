@@ -35,6 +35,17 @@ export default defineEventHandler(async (event) => {
     counterpartyName: rest.memberName,
     balance: rest.balance,
     enrolled: rest.enrolled,
+    ...(rest.accountStatus ? { accountStatus: rest.accountStatus } : {}),
+    ...(rest.memberStatus ? { memberStatus: rest.memberStatus } : {}),
+    ...(rest.tierKey ? { tierKey: rest.tierKey } : {}),
+    ...(rest.loyaltyLevel ? { loyaltyLevel: rest.loyaltyLevel } : {}),
+    ...(typeof rest.cashbackPercent === "number"
+      ? {
+          cashbackPercent: rest.cashbackPercent,
+          nextStepProgress: rest.nextStepProgress ?? null,
+        }
+      : {}),
+    ...(rest.expiring ? { expiring: rest.expiring } : {}),
     ...(terms
       ? {
           program: {

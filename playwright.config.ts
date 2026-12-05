@@ -47,7 +47,7 @@ export default defineConfig({
   webServer: {
     command: process.env.PLAYWRIGHT_BASE_URL
       ? `npm run preview -- --port ${new URL(baseURL).port || "3000"}`
-      : "npm run dev",
+      : `npm run dev -- --port ${new URL(baseURL).port || "3000"}`,
     url: baseURL,
     env: {
       MOYSKLAD_SNAPSHOT_PATH: resolve("tests/fixtures/catalog.json"),

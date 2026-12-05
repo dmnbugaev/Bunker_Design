@@ -54,7 +54,7 @@ export interface MeResponse {
 export type LoyaltyAvailability =
   "ok" | "unlinked" | "unavailable" | "unauthorized";
 
-/** Условия бонусной программы «МойСклад» (только чтение). */
+/** Условия бонусной программы «Лоя» (из tenants.settings.programTerms). */
 export interface LoyaltyProgramTerms {
   name: string;
   /** Курс начисления: столько рублей покупки = 1 балл. */
@@ -71,11 +71,44 @@ export interface LoyaltyResponse {
   status: LoyaltyAvailability;
   /** Целое число бонусных баллов (status === "ok"). */
   balance?: number;
-  /** Имя контрагента «МойСклад» (status === "ok"). */
+  /** Имя участника «Лои» (status === "ok"). */
   counterpartyName?: string;
   /** Контрагент участвует в бонусной программе. */
   enrolled?: boolean;
-  /** Условия программы из аккаунта «МойСклад», если получены. */
+  /** Условия программы из «Лои», если получены. */
   program?: LoyaltyProgramTerms;
+  /** Статус счёта в «Лое» (active/…). */
+  accountStatus?: string;
+  /** Статус участника в «Лое» («blocked» — карта заблокирована). */
+  memberStatus?: string;
+  /** Ключ тира («friend»/«insider»/«boss») — для лестницы статусов. */
+  tierKey?: string;
+  /** Название тира из «Лои» («Друг»/«Свой»/«Босс»). */
+  loyaltyLevel?: string;
+  /** Личный кешбэк текущего месяца, целые проценты. */
+  cashbackPercent?: number;
+  /** Прогресс до следующей ступени +1% (0..1); null — уже максимум. */
+  nextStepProgress?: number | null;
+  /** Ближайшее сгорание баллов, если есть. */
+  expiring?: { points: number; expiresAt: string };
+  message?: string;
+}
+
+/** Одна операция по баллам (из GET /api/account/loyalty-history). */
+export interface LoyaltyHistoryItem {
+  id: string;
+  /** accrual | redemption | refund | adjustment | expire | import_opening. */
+  entryType: string;
+  /** Знаковая дельта баллов. */
+  points: number;
+  balanceAfter: number;
+  createdAt: string;
+  reason: string | null;
+}
+
+/** Ответ GET /api/account/loyalty-history. */
+export interface LoyaltyHistoryResponse {
+  status: LoyaltyAvailability;
+  items?: LoyaltyHistoryItem[];
   message?: string;
 }

@@ -315,6 +315,18 @@ test("loyalty: fixture mode serves deterministic test data", async () => {
     assert.equal(known.summary.balance, 500);
     assert.equal(known.summary.enrolled, true);
     assert.equal(known.summary.terms.maxPaidRatePercents, 50);
+    assert.equal(known.summary.tierKey, "insider");
+    assert.equal(known.summary.loyaltyLevel, "Свой");
+    assert.equal(known.summary.cashbackPercent, 5);
+    assert.equal(known.summary.nextStepProgress, 0.4);
+    assert.deepEqual(known.summary.expiring, {
+      points: 120,
+      expiresAt: "2027-01-01T00:00:00.000Z",
+    });
+    const history = await loyalty.getLoyaltyHistory({ phone: "79000000001" });
+    assert.equal(history.ok, true);
+    assert.equal(history.items.length, 2);
+    assert.equal(history.items[0].points, 150);
   } finally {
     if (savedSnapshot) process.env.MOYSKLAD_SNAPSHOT_PATH = savedSnapshot;
     else delete process.env.MOYSKLAD_SNAPSHOT_PATH;
@@ -339,7 +351,19 @@ test("loyalty: balance by phone maps the Loya response, token header set", async
           JSON.stringify({
             balancePoints: 1250,
             status: "active",
+            memberStatus: "active",
             member: { lastName: "Смирнов", firstName: "Алексей" },
+            progress: {
+              tier: { key: "insider", name: "Свой" },
+              cashback: { percent: 5, nextStepProgress: 0.4 },
+              expiry: [
+                {
+                  earnedPeriod: "2026-12",
+                  points: 300,
+                  expiresAt: "2027-01-01T00:00:00.000Z",
+                },
+              ],
+            },
             program: {
               name: "Лоя",
               earnRateRoublesToPoint: 33.3,
@@ -357,6 +381,16 @@ test("loyalty: balance by phone maps the Loya response, token header set", async
     assert.equal(summary.summary.enrolled, true);
     assert.equal(summary.summary.terms.name, "Лоя");
     assert.equal(summary.summary.terms.earnRateRoublesToPoint, 33.3);
+    assert.equal(summary.summary.accountStatus, "active");
+    assert.equal(summary.summary.memberStatus, "active");
+    assert.equal(summary.summary.tierKey, "insider");
+    assert.equal(summary.summary.loyaltyLevel, "Свой");
+    assert.equal(summary.summary.cashbackPercent, 5);
+    assert.equal(summary.summary.nextStepProgress, 0.4);
+    assert.deepEqual(summary.summary.expiring, {
+      points: 300,
+      expiresAt: "2027-01-01T00:00:00.000Z",
+    });
   } finally {
     if (savedSnapshot) process.env.MOYSKLAD_SNAPSHOT_PATH = savedSnapshot;
     else delete process.env.MOYSKLAD_SNAPSHOT_PATH;
@@ -384,6 +418,61 @@ test("loyalty: 404 means unlinked, failures map to unavailable", async () => {
     if (savedSnapshot) process.env.MOYSKLAD_SNAPSHOT_PATH = savedSnapshot;
     else delete process.env.MOYSKLAD_SNAPSHOT_PATH;
     delete process.env.LOYALTY_API_TOKEN;
+  }
+});
+
+test("loyalty: history maps ledger items, 404 means unlinked", async () => {
+  const savedSnapshot = process.env.MOYSKLAD_SNAPSHOT_PATH;
+  delete process.env.MOYSKLAD_SNAPSHOT_PATH;
+  process.env.LOYALTY_API_TOKEN = "test-service-token";
+  process.env.LOYALTY_API_URL = "https://loyalty.example";
+  try {
+    const history = await loyalty.getLoyaltyHistory({
+      phone: "79000000001",
+      limit: 5,
+      fetchImpl: async (url, init) => {
+        assert.equal(
+          url,
+          "https://loyalty.example/v1/integrations/website/history?tenantSlug=bunker&phone=79000000001&limit=5",
+        );
+        assert.equal(init?.headers?.["X-Service-Token"], "test-service-token");
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: "e1",
+                entryType: "accrual",
+                points: 150,
+                balanceAfter: 1250,
+                createdAt: "2026-12-01T10:00:00.000Z",
+                reason: null,
+              },
+            ],
+          }),
+        );
+      },
+    });
+    assert.equal(history.ok, true);
+    assert.deepEqual(history.items, [
+      {
+        id: "e1",
+        entryType: "accrual",
+        points: 150,
+        balanceAfter: 1250,
+        createdAt: "2026-12-01T10:00:00.000Z",
+        reason: null,
+      },
+    ]);
+    const missing = await loyalty.getLoyaltyHistory({
+      phone: "79000000001",
+      fetchImpl: async () => new Response("Member not found", { status: 404 }),
+    });
+    assert.deepEqual(missing, { ok: true, items: null });
+  } finally {
+    if (savedSnapshot) process.env.MOYSKLAD_SNAPSHOT_PATH = savedSnapshot;
+    else delete process.env.MOYSKLAD_SNAPSHOT_PATH;
+    delete process.env.LOYALTY_API_TOKEN;
+    delete process.env.LOYALTY_API_URL;
   }
 });
 
