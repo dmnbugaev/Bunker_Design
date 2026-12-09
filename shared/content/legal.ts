@@ -9,8 +9,6 @@
  * docs/NEEDS-DATA.md для первичных документов.
  */
 export const sellerRequisites = {
-  legalName: "Индивидуальный предприниматель Матвеева Алина Александровна",
-  shortName: "ИП Матвеева А. А.",
   inn: "645332157743",
   ogrnip: "326645700028020",
 } as const;

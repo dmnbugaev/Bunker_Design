@@ -115,7 +115,7 @@ function footerPhoneClick() {
       </div>
       <div class="footer-bottom">
         <p class="footer-bottom__legal">
-          <span>© 2026 Бункер · {{ sellerRequisites.shortName }}</span>
+          <span>© 2026 Бункер</span>
           <span v-for="item in requisites" :key="item">{{ item }}</span>
         </p>
         <nav aria-label="Юридическая информация">

@@ -74,7 +74,6 @@ const licensedStores = computed(
         уточняйте его по телефону.
       </p>
       <p v-else>
-        {{ sellerRequisites.legalName }}.<br />
         <template v-if="sellerRequisites.inn"
           >ИНН {{ sellerRequisites.inn }},
         </template>

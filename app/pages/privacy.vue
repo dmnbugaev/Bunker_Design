@@ -38,9 +38,8 @@ usePageSeo(
       </p>
       <h2>2. Оператор персональных данных</h2>
       <p>
-        Оператором обработки персональных данных является продавец:
-        {{ sellerRequisites.legalName }}, ИНН {{ sellerRequisites.inn }}, ОГРНИП
-        {{ sellerRequisites.ogrnip }}.
+        Оператором обработки персональных данных является продавец: ИНН
+        {{ sellerRequisites.inn }}, ОГРНИП {{ sellerRequisites.ogrnip }}.
       </p>
       <p>
         {{
