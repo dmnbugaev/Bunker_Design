@@ -9,6 +9,7 @@ const { storeLocations, storeCities } = await jiti.import(
 const { storeAddresses } = await jiti.import(
   "../server/data/store-addresses.ts",
 );
+const { storeLicenses } = await jiti.import("../server/data/store-licenses.ts");
 const coordinates = await jiti.import(
   "../shared/content/store-coordinates.json",
 );
@@ -81,5 +82,17 @@ test("в sidecar нет записей про несуществующие ма�
   const ids = new Set(storeLocations.map((store) => store.id));
   for (const id of Object.keys(coordinates)) {
     assert.ok(ids.has(id), `в sidecar лишний id: ${id}`);
+  }
+});
+
+test("лицензии привязаны к магазинам и содержат все реквизиты", () => {
+  for (const [id, license] of Object.entries(storeLicenses)) {
+    assert.ok(
+      storeAddresses[id],
+      `лицензия привязана к неизвестному id: ${id}`,
+    );
+    for (const field of ["number", "issuedOn", "validUntil", "authority"]) {
+      assert.ok(license[field].trim(), `пустое ${field} у магазина ${id}`);
+    }
   }
 });
