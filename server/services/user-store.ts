@@ -20,7 +20,7 @@ export interface StoredUser {
   dateOfBirth: string;
   /**
    * Argon2id-хеш пароля или null: новые аккаунты создаются без пароля
-   * и входят только по коду из Telegram (решение владельца 30.11.2026).
+   * и входят по одноразовому коду из Telegram или SMS.
    */
   passwordHash: string | null;
   /** id контрагента «МойСклад» (бонусный счёт покупателя) или null. */
@@ -147,7 +147,7 @@ export async function findUserByTelegramChatId(
 
 /**
  * Создаёт пользователя. Пароль опционален: новые аккаунты — passwordless
- * (вход только по коду из Telegram), пароль есть только у легаси-записей
+ * (вход по одноразовому коду), пароль есть только у легаси-записей
  * и записей из тестового окружения.
  */
 export async function createUser(profile: {

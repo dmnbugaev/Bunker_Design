@@ -16,7 +16,7 @@ export default defineEventHandler(async (event) => {
       statusMessage: "Toggle unavailable",
       data: {
         message:
-          "Этот аккаунт входит только по коду из Telegram — переключателя нет.",
+          "Этот аккаунт входит по одноразовому коду — переключателя нет.",
       },
     });
   if (!user.telegramChatId)

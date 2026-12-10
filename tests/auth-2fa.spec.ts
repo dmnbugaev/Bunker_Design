@@ -5,6 +5,8 @@ import { test, expect, type Page } from "@playwright/test";
 // эндпоинта с сервисным секретом; коды фиксированные (AUTH_TEST_FIXED_CODE,
 // работает только при TELEGRAM_SILENT=1 — в проде фиксированный код
 // невозможен, что проверено unit-тестом tests/auth-2fa.test.mjs).
+// SMS-канал (МТС Exolve) в e2e включён переменной MTS_EXOLVE_ENABLED=true
+// в окружении запуска; отправок нет — TELEGRAM_SILENT=1 глушит оба канала.
 
 let phoneSeed = 72000000000 + Math.floor(Math.random() * 9998900000);
 function uniquePhone() {
@@ -182,7 +184,7 @@ test("напоминание о 2FA показывается при каждом
   await expect(page).toHaveURL(/\/account$/, { timeout: 15000 });
   // Всплывающее окно при заходе: пароль есть, Telegram не привязан.
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByText("Подключите вход через Telegram")).toBeVisible({
+  await expect(dialog.getByText("Подключите Telegram")).toBeVisible({
     timeout: 15000,
   });
   // «Не сейчас» закрывает окно до следующей загрузки страницы.
@@ -191,7 +193,7 @@ test("напоминание о 2FA показывается при каждом
   // Перезагрузка — окно возвращается («при каждом заходе»).
   await page.reload();
   await expect(
-    page.getByRole("dialog").getByText("Подключите вход через Telegram"),
+    page.getByRole("dialog").getByText("Подключите Telegram"),
   ).toBeVisible({ timeout: 15000 });
   await dismissPrompt(page);
 
@@ -292,8 +294,69 @@ test("отвязка Telegram требует пароль и возвращае�
   // Напоминание снова актуально (после перезагрузки страницы).
   await page.reload();
   await expect(
-    page.getByRole("dialog").getByText("Подключите вход через Telegram"),
+    page.getByRole("dialog").getByText("Подключите Telegram"),
   ).toBeVisible({ timeout: 15000 });
+});
+
+test("забытый пароль: легаси-аккаунт входит по SMS без смены пароля", async ({
+  page,
+}) => {
+  const { phone } = await registerLegacyApi(page);
+  await openAuthPage(page, "/login");
+  await page.getByLabel("Телефон", { exact: true }).fill(phone);
+  await page.getByRole("button", { name: "Продолжить" }).click();
+  await expect(page.getByLabel("Пароль", { exact: true })).toBeVisible();
+  await page
+    .getByRole("button", { name: "Войти по коду", exact: true })
+    .click();
+  await expect(page.getByLabel("Код из SMS", { exact: true })).toBeVisible({
+    timeout: 15000,
+  });
+  await page.getByLabel("Код из SMS", { exact: true }).fill("123456");
+  await page.getByRole("button", { name: "Подтвердить код" }).click();
+  await expect(page).toHaveURL(/\/account$/, { timeout: 15000 });
+
+  // Кодовый вход не является сбросом: прежний пароль продолжает работать.
+  await dismissPrompt(page);
+  await page.getByRole("button", { name: "Выйти" }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  await loginWithPassword(page, phone, "secret123");
+  await expect(page).toHaveURL(/\/account$/, { timeout: 15000 });
+});
+
+test("забытый пароль: вход через привязанный Telegram без пароля", async ({
+  page,
+}) => {
+  const { phone } = await registerLegacyApi(page);
+  const chatId = uniqueChatId();
+  await loginWithPassword(page, phone, "secret123");
+  await expect(page).toHaveURL(/\/account$/, { timeout: 15000 });
+  await dismissPrompt(page);
+  await linkTelegramApiWithChatId(page, chatId);
+  await page.getByRole("button", { name: "Выйти" }).click();
+  await expect(page).toHaveURL(/\/login$/);
+
+  await openAuthPage(page, "/login");
+  await page.getByRole("button", { name: "Войти через Telegram" }).click();
+  const shareLink = await page
+    .getByRole("link", { name: "Открыть Telegram" })
+    .getAttribute("href");
+  expect(shareLink).toContain("start=login-");
+  const result = await confirmTelegramContact(
+    page,
+    shareLink as string,
+    uniquePhone(),
+    chatId,
+  );
+  expect(result.ok, result.message).toBe(true);
+  await expect(page.getByLabel("Код из Telegram", { exact: true })).toBeVisible(
+    {
+      timeout: 15000,
+    },
+  );
+  await page.getByLabel("Код из Telegram", { exact: true }).fill("123456");
+  await page.getByRole("button", { name: "Подтвердить код" }).click();
+  await expect(page).toHaveURL(/\/account$/, { timeout: 15000 });
 });
 
 test("восстановление пароля: код в привязанный Telegram, новый пароль, все сессии разлогинены", async ({
@@ -307,7 +370,6 @@ test("восстановление пароля: код в привязанны�
 
   // Поток «забыл пароль».
   await openAuthPage(page, "/reset-password");
-  await page.getByRole("button", { name: "Ввести номер вручную" }).click();
   await page.getByLabel("Телефон", { exact: true }).fill(phone);
   await page.getByRole("button", { name: "Отправить код" }).click();
   await expect(page.getByLabel("Код из Telegram")).toBeVisible({
@@ -348,19 +410,26 @@ test("восстановление пароля: код в привязанны�
   await expect(page).toHaveURL(/\/account$/, { timeout: 15000 });
 });
 
-test("восстановление недоступно без привязки и для passwordless-аккаунта", async ({
+test("восстановление без Telegram идёт по SMS; passwordless-аккаунту сброс не нужен", async ({
   page,
 }) => {
-  // Легаси-аккаунт без Telegram: явное «обратитесь в магазин».
+  // Легаси-аккаунт без Telegram: код сброса приходит по SMS на номер
+  // аккаунта (в e2e доставка заглушена, код фиксированный).
   const { phone } = await registerLegacyApi(page);
   await openAuthPage(page, "/reset-password");
-  await page.getByRole("button", { name: "Ввести номер вручную" }).click();
   await page.getByLabel("Телефон", { exact: true }).fill(phone);
   await page.getByRole("button", { name: "Отправить код" }).click();
-  await expect(page.getByText(/не привязан Telegram/)).toBeVisible({
+  await expect(page.getByLabel("Код из SMS", { exact: true })).toBeVisible({
     timeout: 15000,
   });
-  await expect(page.getByLabel("Код из Telegram")).toHaveCount(0);
+  // На экране предлагается вернуться к Telegram — но чата нет, кнопки
+  // переключения не должно быть (канал один).
+  await expect(page.getByText(/Получить код в Telegram/)).toHaveCount(0);
+  await page.getByLabel("Код из SMS", { exact: true }).fill("123456");
+  await page.getByLabel("Новый пароль", { exact: true }).fill("newpass456");
+  await page.getByLabel("Подтверждение пароля").fill("newpass456");
+  await page.getByRole("button", { name: "Сменить пароль" }).click();
+  await expect(page).toHaveURL(/\/account$/, { timeout: 15000 });
 
   // Passwordless-аккаунт (регистрация через UI) — сброс не нужен.
   const freshPhone = uniquePhone();
@@ -381,7 +450,6 @@ test("восстановление недоступно без привязки 
   await page.getByRole("button", { name: "Выйти" }).click();
   await expect(page).toHaveURL(/\/login$/);
   await openAuthPage(page, "/reset-password");
-  await page.getByRole("button", { name: "Ввести номер вручную" }).click();
   await page.getByLabel("Телефон", { exact: true }).fill(freshPhone);
   await page.getByRole("button", { name: "Отправить код" }).click();
   await expect(page.getByText(/пароль не установлен/)).toBeVisible({
@@ -414,12 +482,14 @@ test("вход через Telegram: шаринг номера вместо вв�
     uniqueChatId(),
   );
   expect(wrong.ok).toBe(false);
+  // Отказ бота возвращает на начальный шаг: сообщение на месте, deep-link
+  // закрыт, повтор — сразу кнопкой «Войти через Telegram» (без «Назад»).
   await expect(page.getByText(/Этот чат не привязан/).first()).toBeVisible({
     timeout: 15000,
   });
-
-  // После отказа nonce закрыт — честный повтор: «Назад» и новая кнопка.
-  await page.getByRole("button", { name: "Назад" }).click();
+  await expect(
+    page.getByRole("button", { name: "Войти через Telegram" }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Войти через Telegram" }).click();
   await expect(
     page.getByRole("link", { name: "Открыть Telegram" }),
@@ -463,6 +533,11 @@ test("восстановление через шаринг номера: без 
   await expect(page).toHaveURL(/\/login$/);
 
   await openAuthPage(page, "/reset-password");
+  // С первого экрана выбираем Telegram-альтернативу, затем запускаем
+  // шаринг уже на её экране.
+  await page
+    .getByRole("button", { name: "Поделиться номером в Telegram" })
+    .click();
   await page
     .getByRole("button", { name: "Поделиться номером в Telegram" })
     .click();
@@ -516,4 +591,221 @@ test("identify подсказывает форме, какой второй ша
     data: { phone: "123" },
   });
   expect(bad.status()).toBe(422);
+});
+
+test("выбор канала доставки: SMS вместо Telegram на экране входа", async ({
+  page,
+}) => {
+  // Passwordless-аккаунт с привязанным Telegram: доступно два канала,
+  // сайт сначала спрашивает, куда отправить код.
+  const { phone } = await registerWithTelegram(page);
+  await expect(page).toHaveURL(/\/account$/, { timeout: 20000 });
+  await page.getByRole("button", { name: "Выйти" }).click();
+  await expect(page).toHaveURL(/\/login$/);
+
+  await openAuthPage(page, "/login");
+  await page.getByLabel("Телефон", { exact: true }).fill(phone);
+  await page.getByRole("button", { name: "Продолжить" }).click();
+  // Экран выбора способа: Telegram (по умолчанию) и SMS с маской номера.
+  await expect(
+    page.getByRole("button", { name: /Код в Telegram/ }),
+  ).toBeVisible({ timeout: 15000 });
+  await expect(page.getByRole("button", { name: /Код по SMS/ })).toBeVisible();
+  await page.getByRole("button", { name: /Код по SMS/ }).click();
+
+  // Экран кода: SMS-канал, маска номера, возможность вернуться в
+  // Telegram (заблокирована минутной паузой сразу после отправки).
+  await expect(page.getByLabel("Код из SMS", { exact: true })).toBeVisible({
+    timeout: 15000,
+  });
+  await expect(
+    page.getByText(/Код отправлен по SMS на \+7 \d{3} \*\*\*-\*\*-\d{2}/),
+  ).toBeVisible();
+  const switchBack = page.getByRole("button", {
+    name: /Получить код в Telegram/,
+  });
+  await expect(switchBack).toBeVisible();
+  await expect(switchBack).toBeDisabled();
+
+  await page.getByLabel("Код из SMS", { exact: true }).fill("123456");
+  await page.getByRole("button", { name: "Подтвердить код" }).click();
+  await expect(page).toHaveURL(/\/account$/, { timeout: 15000 });
+  await expect(page.locator(".account-greeting")).toContainText("Иван");
+});
+
+test("API: identify отдаёт доступные каналы, вход принимает channel=sms", async ({
+  page,
+}) => {
+  const { phone } = await registerWithTelegram(page);
+  await expect(page).toHaveURL(/\/account$/, { timeout: 20000 });
+
+  const identify = await page.request.post("/api/auth/login/identify", {
+    data: { phone },
+  });
+  expect(identify.status()).toBe(200);
+  const identified = await identify.json();
+  expect(identified.mode).toBe("code");
+  expect(identified.channels).toEqual(["telegram", "sms"]);
+  expect(identified.phoneMasked).toMatch(/^\+7 \d{3} \*\*\*-\*\*-\d{2}$/);
+
+  // Явный выбор SMS: челлендж создаётся с каналом sms (доставка в e2e
+  // заглушена) и закрывается фиксированным кодом.
+  const login = await page.request.post("/api/auth/login", {
+    data: { phone, channel: "sms" },
+  });
+  expect(login.status()).toBe(200);
+  const issued = await login.json();
+  expect(issued.status).toBe("code_required");
+  expect(issued.channel).toBe("sms");
+
+  // Неверный код — подсказка про SMS, без раскрытия внутренних деталей.
+  const wrong = await page.request.post("/api/auth/login/verify", {
+    data: { challengeId: issued.challengeId, code: "000001" },
+  });
+  expect(wrong.status()).toBe(401);
+  expect((await wrong.json()).data.message).toContain("SMS");
+
+  const verify = await page.request.post("/api/auth/login/verify", {
+    data: { challengeId: issued.challengeId, code: "123456" },
+  });
+  expect(verify.status()).toBe(200);
+  expect((await verify.json()).status).toBe("ok");
+});
+
+test("шаринг номера: поздний ответ поллинга после «Назад» не открывает шаг кода", async ({
+  page,
+}) => {
+  // Гонка: пользователь ушёл с шага ожидания до ответа contact/status —
+  // задержанный «ready» не должен переключать форму на ввод кода.
+  await page.route("**/api/auth/contact/status*", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ status: "ready", challengeId: "late-challenge" }),
+    });
+  });
+  await openAuthPage(page, "/login");
+  await page.getByRole("button", { name: "Войти через Telegram" }).click();
+  await expect(
+    page.getByRole("link", { name: "Открыть Telegram" }),
+  ).toBeVisible({ timeout: 15000 });
+  // Передумали до ответа поллинга.
+  await page.getByRole("button", { name: "Назад" }).click();
+  await expect(
+    page.getByRole("button", { name: "Войти через Telegram" }),
+  ).toBeVisible();
+  // Задержанный ответ доезжает — остаёмся на начальном шаге.
+  await page.waitForTimeout(2500);
+  await expect(page.getByLabel("Код из Telegram")).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Войти через Telegram" }),
+  ).toBeVisible();
+});
+
+test("429 с сообщением сервера не подменяется общими «15 минутами»", async ({
+  page,
+}) => {
+  const { phone } = await registerLegacyApi(page);
+  // Кулдаун повторной отправки — 429 с Retry-After и понятным message.
+  await page.route("**/api/auth/login", (route) =>
+    route.fulfill({
+      status: 429,
+      contentType: "application/json",
+      headers: { "retry-after": "42" },
+      body: JSON.stringify({
+        statusCode: 429,
+        statusMessage: "Cooldown",
+        data: { message: "Повтор будет доступен через 42 секунды." },
+      }),
+    }),
+  );
+  await openAuthPage(page, "/login");
+  await page.getByLabel("Телефон", { exact: true }).fill(phone);
+  await page.getByRole("button", { name: "Продолжить" }).click();
+  await page.getByLabel("Пароль", { exact: true }).fill("secret123");
+  await page.getByRole("button", { name: "Войти", exact: true }).click();
+  await expect(
+    page.getByText("Повтор будет доступен через 42 секунды."),
+  ).toBeVisible();
+  await expect(page.getByText(/15 минут/)).toHaveCount(0);
+});
+
+test("фатальная недоставка SMS: без «код отправлен», предлагается другой канал", async ({
+  page,
+}) => {
+  const { phone } = await registerWithTelegram(page);
+  await expect(page).toHaveURL(/\/account$/, { timeout: 20000 });
+  await page.getByRole("button", { name: "Выйти" }).click();
+  await expect(page).toHaveURL(/\/login$/);
+
+  // Провайдер сообщил фатальную недоставку (контракт: delivered/fatal/message).
+  await page.route("**/api/auth/login", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        status: "code_required",
+        challengeId: "undelivered-challenge",
+        delivered: false,
+        fatal: true,
+        channel: "sms",
+        channels: ["telegram", "sms"],
+        phoneMasked: "+7 200 ***-**-01",
+        message: "SMS временно недоступны. Воспользуйтесь кодом из Telegram.",
+      }),
+    }),
+  );
+  await openAuthPage(page, "/login");
+  await page.getByLabel("Телефон", { exact: true }).fill(phone);
+  await page.getByRole("button", { name: "Продолжить" }).click();
+  await page.getByRole("button", { name: /Код по SMS/ }).click();
+
+  // Ошибка — серверным текстом, без ложного «Код отправлен…».
+  await expect(page.getByRole("alert")).toContainText(
+    "SMS временно недоступны",
+  );
+  await expect(page.getByText(/Код отправлен/)).toHaveCount(0);
+  // Повтор тем же каналом при fatal бессмыслен — предлагаем другой канал.
+  await expect(
+    page.getByRole("button", { name: /Отправить ещё раз/ }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: /Получить код в Telegram/ }),
+  ).toBeVisible();
+});
+
+test("нефатальная недоставка Telegram без message не принимается за silence", async ({
+  page,
+}) => {
+  const { phone } = await registerWithTelegram(page);
+  await expect(page).toHaveURL(/\/account$/, { timeout: 20000 });
+  await page.getByRole("button", { name: "Выйти" }).click();
+  await expect(page).toHaveURL(/\/login$/);
+
+  await page.route("**/api/auth/login", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        status: "code_required",
+        challengeId: "network-failed-challenge",
+        delivered: false,
+        fatal: false,
+        silenced: false,
+        channel: "telegram",
+        channels: ["telegram", "sms"],
+        phoneMasked: "+7 200 ***-**-01",
+      }),
+    }),
+  );
+  await openAuthPage(page, "/login");
+  await page.getByLabel("Телефон", { exact: true }).fill(phone);
+  await page.getByRole("button", { name: "Продолжить" }).click();
+  await page.getByRole("button", { name: /Код в Telegram/ }).click();
+
+  await expect(page.getByRole("alert")).toContainText(
+    "Не удалось отправить код",
+  );
+  await expect(page.getByText(/Код отправлен/)).toHaveCount(0);
 });

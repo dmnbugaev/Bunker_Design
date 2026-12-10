@@ -274,3 +274,181 @@ test("deleteUserSessions снимает все сессии пользовате
   assert.equal(await sessionStore.getSession(token1), undefined);
   assert.equal(await sessionStore.getSession(token2), undefined);
 });
+
+// ---- verify-and-consume: атомарность подтверждения кода --------------------
+
+test("verifyAndConsumeCodeChallenge: Promise.all — ровно один успех", async () => {
+  const hash = twoFa.hashAuthSecret("123456");
+  const challenge = await challenges.createCodeChallenge(
+    "login-code",
+    "user-race",
+    hash,
+  );
+  const results = await Promise.all(
+    Array.from({ length: 4 }, () =>
+      challenges.verifyAndConsumeCodeChallenge(
+        "login-code",
+        challenge.id,
+        "123456",
+      ),
+    ),
+  );
+  assert.equal(results.filter((r) => r.status === "ok").length, 1);
+  assert.equal(results.filter((r) => r.status === "not-found").length, 3);
+  // Успешный челлендж удалён до побочных эффектов.
+  assert.equal(await challenges.findChallenge(challenge.id), undefined);
+});
+
+test("verifyAndConsumeCodeChallenge: kind, попытки и исчерпание", async () => {
+  const hash = twoFa.hashAuthSecret("222222");
+  const challenge = await challenges.createCodeChallenge(
+    "login-code",
+    "user-verify",
+    hash,
+  );
+  // Чужой kind не подтверждается и не тратит попытки.
+  const wrongKind = await challenges.verifyAndConsumeCodeChallenge(
+    "reset-code",
+    challenge.id,
+    "222222",
+  );
+  assert.equal(wrongKind.status, "not-found");
+  assert.ok(await challenges.findChallenge(challenge.id));
+  // Неверный код: invalid, попытка учтена, челлендж жив.
+  const invalid = await challenges.verifyAndConsumeCodeChallenge(
+    "login-code",
+    challenge.id,
+    "333333",
+  );
+  assert.equal(invalid.status, "invalid");
+  assert.equal((await challenges.findChallenge(challenge.id)).attempts, 1);
+  // Некорректный id — not-found без исключений.
+  assert.equal(
+    (await challenges.verifyAndConsumeCodeChallenge("login-code", "x", "1"))
+      .status,
+    "not-found",
+  );
+  // Исчерпанные попытки (carry): челлендж гасится до сверки кода.
+  const exhausted = await challenges.createCodeChallenge(
+    "reset-code",
+    "user-verify",
+    hash,
+    { carry: { attempts: challenges.MAX_VERIFY_ATTEMPTS, resends: 0 } },
+  );
+  const depleted = await challenges.verifyAndConsumeCodeChallenge(
+    "reset-code",
+    exhausted.id,
+    "222222",
+  );
+  assert.equal(depleted.status, "attempts-exhausted");
+  assert.equal(await challenges.findChallenge(exhausted.id), undefined);
+});
+
+test("recordResend продлевает жизнь челленджа: expiresAt = now + CODE_TTL_MS", async () => {
+  const t0 = Date.now() - 2 * 60_000;
+  const hash = twoFa.hashAuthSecret("444444");
+  const challenge = await challenges.createCodeChallenge(
+    "login-code",
+    "user-ttl",
+    hash,
+    { now: t0 },
+  );
+  assert.equal(challenge.expiresAt, t0 + challenges.CODE_TTL_MS);
+  const resentAt = t0 + 120_000;
+  const updated = await challenges.recordResend(
+    challenge.id,
+    twoFa.hashAuthSecret("555555"),
+    "telegram",
+    resentAt,
+  );
+  assert.equal(updated.expiresAt, resentAt + challenges.CODE_TTL_MS);
+  await challenges.deleteChallenge(challenge.id);
+});
+
+// ---- contact-челлендж: атомарный захват обработки (гонка callback бота) ----
+
+test("captureContactChallenge: параллельные callback — один захват, браузер pending", async () => {
+  const contact = await challenges.createContactChallenge(
+    "login",
+    twoFa.hashAuthSecret("nonce-race-1"),
+  );
+  // Одновременные callback бота: обработку захватывает ровно один, остальные
+  // видят processing — они НЕ вызывают issue и НЕ пишут failure.
+  const captures = await Promise.all(
+    Array.from({ length: 4 }, () =>
+      challenges.captureContactChallenge(contact.id),
+    ),
+  );
+  assert.equal(captures.filter((c) => c.status === "captured").length, 1);
+  assert.equal(captures.filter((c) => c.status === "processing").length, 3);
+  // Победитель завершает успехом; терминальное состояние согласовано:
+  // result без failure.
+  await challenges.resolveContactChallenge(
+    contact.id,
+    "11111111-2222-4333-8444-555555555555",
+  );
+  await challenges.releaseContactProcessing(contact.id);
+  const stored = await challenges.findChallenge(contact.id);
+  assert.ok(stored.resultChallengeId);
+  assert.equal(stored.failureMessage, undefined);
+  // После завершения повторный callback возвращает прежний результат.
+  const after = await challenges.captureContactChallenge(contact.id);
+  assert.equal(after.status, "resolved");
+  assert.equal(after.resultChallengeId, "11111111-2222-4333-8444-555555555555");
+  await challenges.deleteChallenge(contact.id);
+});
+
+test("contact challenge: fail и resolve не оставляют result+failure одновременно", async () => {
+  // Первый терминал побеждает: поздний resolve после fail игнорируется.
+  const failedFirst = await challenges.createContactChallenge(
+    "login",
+    twoFa.hashAuthSecret("nonce-race-2"),
+  );
+  await challenges.failContactChallenge(failedFirst.id, "ошибка доставки");
+  await challenges.resolveContactChallenge(
+    failedFirst.id,
+    "21111111-2222-4333-8444-555555555555",
+  );
+  const storedFailed = await challenges.findChallenge(failedFirst.id);
+  assert.equal(storedFailed.resultChallengeId, undefined);
+  assert.equal(storedFailed.failureMessage, "ошибка доставки");
+  assert.equal(
+    (await challenges.captureContactChallenge(failedFirst.id)).status,
+    "failed",
+  );
+  // И наоборот: поздний fail после resolve игнорируется.
+  const resolvedFirst = await challenges.createContactChallenge(
+    "login",
+    twoFa.hashAuthSecret("nonce-race-3"),
+  );
+  await challenges.resolveContactChallenge(
+    resolvedFirst.id,
+    "31111111-2222-4333-8444-555555555555",
+  );
+  await challenges.failContactChallenge(resolvedFirst.id, "поздний отказ");
+  const storedResolved = await challenges.findChallenge(resolvedFirst.id);
+  assert.equal(storedResolved.failureMessage, undefined);
+  assert.equal(
+    (await challenges.captureContactChallenge(resolvedFirst.id)).status,
+    "resolved",
+  );
+  // Захват без терминала (авария обработчика): после release повторный
+  // захват возможен — запрос не зависает навсегда.
+  const interrupted = await challenges.createContactChallenge(
+    "login",
+    twoFa.hashAuthSecret("nonce-race-4"),
+  );
+  assert.equal(
+    (await challenges.captureContactChallenge(interrupted.id)).status,
+    "captured",
+  );
+  await challenges.releaseContactProcessing(interrupted.id);
+  assert.equal(
+    (await challenges.captureContactChallenge(interrupted.id)).status,
+    "captured",
+  );
+  await challenges.releaseContactProcessing(interrupted.id);
+  await challenges.deleteChallenge(failedFirst.id);
+  await challenges.deleteChallenge(resolvedFirst.id);
+  await challenges.deleteChallenge(interrupted.id);
+});

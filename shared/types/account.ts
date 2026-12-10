@@ -1,4 +1,11 @@
 /**
+ * Каналы доставки одноразовых кодов (вход/восстановление пароля).
+ * Telegram — способ по умолчанию, SMS — альтернатива при подтверждённом
+ * номере телефона (включается MTS_EXOLVE_ENABLED после настройки Exolve).
+ */
+export type OtpChannel = "telegram" | "sms";
+
+/**
  * Состояние двухфакторной аутентификации через Telegram (@bunker_app_bot).
  * Коды входа и восстановления пароля уходят в привязанный чат; чат привязывает
  * только сам пользователь в кабинете (или при регистрации).
@@ -34,7 +41,7 @@ export interface SessionUser {
   canViewProductImages: boolean;
   /** Связь с контрагентом «МойСклад» (бонусным счётом) установлена. */
   loyaltyLinked: boolean;
-  /** Пароль установлен (false = вход только по коду из Telegram). */
+  /** Пароль установлен (false = вход по одноразовому коду без пароля). */
   hasPassword: boolean;
   telegram2fa: SessionTelegram;
   createdAt: string;

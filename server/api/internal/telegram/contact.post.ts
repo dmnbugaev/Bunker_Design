@@ -2,8 +2,10 @@ import { guardJsonRequest } from "../../../utils/request-guard";
 import { serviceTokenValid } from "../../../utils/service-token";
 import { issueAuthCode } from "../../../utils/auth-code";
 import {
+  captureContactChallenge,
   failContactChallenge,
   findChallengeBySecret,
+  releaseContactProcessing,
   resolveContactChallenge,
   type ContactPurpose,
 } from "../../../services/auth-challenge-store";
@@ -68,34 +70,73 @@ export default defineEventHandler(async (event) => {
     return { ok: false, message };
   };
 
-  const user = await findUserByTelegramChatId(chatId);
-  if (!user)
-    return fail(
-      purpose === "recover"
-        ? "Восстановить пароль нельзя: этот чат не привязан к аккаунту Бункера. Обратитесь в магазин Бункер."
-        : "Этот чат не привязан к аккаунту Бункера. Сначала привяжите Telegram в личном кабинете (вход по паролю).",
-    );
+  const sentMessage =
+    purpose === "login"
+      ? "Код входа отправлен в этот чат — введите его на сайте."
+      : "Код сброса пароля отправлен в этот чат — введите его и новый пароль на сайте.";
 
-  if (purpose === "login" && user.passwordHash != null)
-    return fail("Этот аккаунт входит по паролю — введите его на сайте.");
-  if (purpose === "recover" && user.passwordHash == null)
-    return fail(
-      "У этого аккаунта пароль не установлен — войдите кодом на странице входа.",
-    );
+  // Атомарный захват обработки: параллельные callback бота (ретрай
+  // Telegram, двойное нажатие) не запускают вторую выдачу. Завершённый
+  // челлендж возвращает прежний результат — живой код не аннулируется;
+  // обрабатываемый сейчас — мягкий отказ без записи failure (браузер
+  // остаётся pending и дождётся результата первого callback).
+  const capture = await captureContactChallenge(challenge.id);
+  if (capture.status === "resolved") return { ok: true, message: sentMessage };
+  if (capture.status === "failed")
+    return { ok: false, message: capture.message };
+  if (capture.status === "processing")
+    return {
+      ok: false,
+      message: "Запрос уже обрабатывается — дождитесь кода в этом чате.",
+    };
+  if (capture.status === "missing")
+    return {
+      ok: false,
+      message: "Ссылка устарела — начните заново на сайте.",
+    };
 
-  const issued = await issueAuthCode(
-    purpose === "login" ? "login-code" : "reset-code",
-    user.id,
-    chatId,
-    purpose === "login" ? "login" : "reset",
-  );
-  await resolveContactChallenge(challenge.id, issued.challengeId);
-  return {
-    ok: true,
-    delivered: issued.delivered,
-    message:
-      purpose === "login"
-        ? "Код входа отправлен в этот чат — введите его на сайте."
-        : "Код сброса пароля отправлен в этот чат — введите его и новый пароль на сайте.",
-  };
+  try {
+    const user = await findUserByTelegramChatId(chatId);
+    if (!user)
+      return await fail(
+        purpose === "recover"
+          ? "Восстановить пароль нельзя: этот чат не привязан к аккаунту Бункера. Обратитесь в магазин Бункер."
+          : "Этот чат не привязан к аккаунту Бункера. Сначала привяжите Telegram в личном кабинете (вход по паролю).",
+      );
+
+    if (purpose === "recover" && user.passwordHash == null)
+      return await fail(
+        "У этого аккаунта пароль не установлен — войдите кодом на странице входа.",
+      );
+
+    const issued = await issueAuthCode(
+      purpose === "login" ? "login-code" : "reset-code",
+      user,
+      purpose === "login" ? "login" : "reset",
+      // Код уходит в чат, из которого пришло подтверждение контакта.
+      "telegram",
+    );
+    if (!issued.ok)
+      return await fail(
+        issued.reason === "cooldown"
+          ? "Код уже отправлен недавно — подождите минуту и начните заново на сайте."
+          : "Не удалось отправить код — начните заново на сайте.",
+      );
+    // Браузер переводится в ready только при реальной доставке (или явном
+    // тестовом silence в e2e): «отправлен» при недоставленном коде — ложь,
+    // пользователь бы завис на экране ввода.
+    if (!issued.delivered && !issued.silenced)
+      return await fail(
+        issued.message ??
+          "Не удалось отправить код в этот чат — начните заново на сайте.",
+      );
+    await resolveContactChallenge(challenge.id, issued.challengeId);
+    return {
+      ok: true,
+      delivered: issued.delivered,
+      message: sentMessage,
+    };
+  } finally {
+    await releaseContactProcessing(challenge.id);
+  }
 });

@@ -6,24 +6,21 @@ import {
 import { allowCodeVerify } from "../../../utils/auth-rate-limit";
 import { guardJsonRequest } from "../../../utils/request-guard";
 import { startSession } from "../../../utils/session";
-import {
-  consumeChallenge,
-  findChallenge,
-  recordVerifyAttempt,
-  MAX_VERIFY_ATTEMPTS,
-} from "../../../services/auth-challenge-store";
+import { verifyAndConsumeCodeChallenge } from "../../../services/auth-challenge-store";
 import {
   hashPassword,
   findUserById,
   updateUser,
 } from "../../../services/user-store";
 import { deleteUserSessions } from "../../../services/session-store";
-import { verifyAuthSecret } from "../../../services/telegram-2fa";
 
 /**
- * «Забыл пароль», шаг 2: код + новый пароль. Пароль меняется, все прежние
- * сессии инвалидируются (чужие устройства разлогиниваются), двухфакторная
- * аутентификация включается — доступ к чату только что доказан.
+ * «Забыл пароль», шаг 2: код + новый пароль. Проверка и поглощение
+ * челленджа атомарны (verifyAndConsumeCodeChallenge): параллельные
+ * подтверждения одного кода дают ровно один успех. Пароль меняется, все
+ * прежние сессии инвалидируются (чужие устройства разлогиниваются),
+ * двухфакторная аутентификация включается — доступ к каналу доставки
+ * (чат или номер) только что доказан.
  */
 export default defineEventHandler(async (event) => {
   const body = (await guardJsonRequest(event, 4096)) as Record<string, unknown>;
@@ -49,8 +46,12 @@ export default defineEventHandler(async (event) => {
     setResponseHeader(event, "Retry-After", 900);
     throw createError({ statusCode: 429, statusMessage: "Too many requests" });
   }
-  const challenge = await findChallenge(challengeId);
-  if (!challenge || challenge.kind !== "reset-code")
+  const result = await verifyAndConsumeCodeChallenge(
+    "reset-code",
+    challengeId,
+    code,
+  );
+  if (result.status === "not-found")
     throw createError({
       statusCode: 401,
       statusMessage: "Challenge expired",
@@ -58,8 +59,7 @@ export default defineEventHandler(async (event) => {
         message: "Код не найден или устарел. Запросите восстановление заново.",
       },
     });
-  if (challenge.attempts >= MAX_VERIFY_ATTEMPTS) {
-    await consumeChallenge(challenge.id);
+  if (result.status === "attempts-exhausted")
     throw createError({
       statusCode: 401,
       statusMessage: "Challenge expired",
@@ -67,23 +67,23 @@ export default defineEventHandler(async (event) => {
         message: "Слишком много неверных попыток. Запросите код заново.",
       },
     });
-  }
-  if (!verifyAuthSecret(code, challenge.secretHash)) {
-    const updated = await recordVerifyAttempt(challenge.id);
-    if (updated && updated.attempts >= MAX_VERIFY_ATTEMPTS)
-      await consumeChallenge(challenge.id);
+  if (result.status === "invalid")
     throw createError({
       statusCode: 401,
       statusMessage: "Invalid code",
       data: {
-        message: "Неверный код. Проверьте чат с ботом @bunker_app_bot.",
+        message:
+          (result.challenge.channel ?? "telegram") === "sms"
+            ? "Неверный код. Проверьте SMS-сообщение на телефоне."
+            : "Неверный код. Проверьте чат с ботом @bunker_app_bot.",
       },
     });
-  }
-  const user = challenge.userId
-    ? await findUserById(challenge.userId)
+  // Челлендж уже поглощён (до побочных эффектов): повторный запрос с тем
+  // же кодом получит not-found и пароль второй раз не сменит.
+  const user = result.challenge.userId
+    ? await findUserById(result.challenge.userId)
     : undefined;
-  if (!user || user.passwordHash == null || !user.telegramChatId)
+  if (!user || user.passwordHash == null)
     throw createError({
       statusCode: 401,
       statusMessage: "Challenge expired",
@@ -93,12 +93,13 @@ export default defineEventHandler(async (event) => {
     });
   const updatedUser = await updateUser(user.id, {
     passwordHash: await hashPassword(password),
-    // Доступ к чату только что доказан — двухфакторная защита включена.
+    // Владение каналом доставки (чат или номер) только что доказано —
+    // двухфакторная защита включена (для аккаунта без Telegram поле
+    // включено «на вырост»: сработает после первой привязки чата).
     telegram2faEnabled: true,
   });
   if (!updatedUser)
     throw createError({ statusCode: 500, statusMessage: "Reset failed" });
-  await consumeChallenge(challenge.id);
   // Прежние сессии больше не действительны.
   await deleteUserSessions(user.id);
   await startSession(event, user.id);

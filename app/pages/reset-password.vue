@@ -1,18 +1,18 @@
 <script setup lang="ts">
-import type { SessionUser } from "~~/shared/types/account";
+import type { OtpChannel, SessionUser } from "~~/shared/types/account";
 import { passwordConfirmError, passwordError } from "~~/shared/utils/account";
 
 usePageSeo(
   "Восстановление пароля",
-  "Код сброса приходит в чат бота @bunker_app_bot.",
+  "Код сброса приходит в чат бота @bunker_app_bot или по SMS.",
 );
 
-// Восстановление по коду из привязанного Telegram (решение владельца
-// 30.11.2026): привязка из восстановления невозможна — чат не доказывает
-// владение номером. Основной путь — шаринг номера кнопкой бота; ручной
-// ввод телефона оставлен как запасной.
+// Основной путь — номер телефона: код уходит в привязанный Telegram,
+// а без него — по SMS на номер аккаунта. Привязка из восстановления
+// невозможна: новый чат не доказывает владение номером. Шаринг номера
+// в уже привязанном боте остаётся альтернативой без ручного ввода.
 type Step = "share" | "share-wait" | "phone" | "confirm";
-const step = ref<Step>("share");
+const step = ref<Step>("phone");
 const phone = ref("");
 const code = ref("");
 const password = ref("");
@@ -35,9 +35,37 @@ const {
   deepLink: contactLink,
   challengeId: contactChallenge,
   failure: contactFailure,
+  channel: contactChannel,
+  channels: contactChannels,
+  phoneMasked: contactPhoneMasked,
   start: contactStart,
   reset: contactReset,
 } = useContactShare();
+// Канал доставки кода сброса и доступные каналы аккаунта.
+const otpChannel = ref<OtpChannel>("telegram");
+const otpChannels = ref<OtpChannel[]>(["telegram"]);
+const phoneMasked = ref("");
+// Подтверждённая сервером недоставка кода вне тестового silence.
+const deliveryFailed = ref(false);
+const deliveryFatal = ref(false);
+
+/**
+ * TELEGRAM_SILENT — единственный допустимый случай delivered=false без
+ * ошибки. Реальный сетевой сбой не должен маскироваться под тестовый режим.
+ */
+function applyDelivery(response: {
+  delivered: boolean;
+  fatal: boolean;
+  silenced?: boolean;
+  message?: string;
+}) {
+  const failed = response.delivered === false && response.silenced !== true;
+  deliveryFailed.value = failed;
+  deliveryFatal.value = failed && response.fatal;
+  if (failed)
+    failure.value =
+      response.message ?? "Не удалось отправить код. Попробуйте ещё раз.";
+}
 
 async function openShare() {
   failure.value = "";
@@ -48,8 +76,14 @@ async function openShare() {
 watch(contactState, (value) => {
   if (value === "ready") {
     challengeId.value = contactChallenge.value;
+    otpChannel.value = contactChannel.value;
+    otpChannels.value = contactChannels.value;
+    phoneMasked.value = contactPhoneMasked.value;
+    deliveryFailed.value = false;
+    deliveryFatal.value = false;
     contactReset();
     step.value = "confirm";
+    startResendTimer();
   } else if (value === "expired") {
     failure.value = contactFailure.value;
     contactReset();
@@ -62,7 +96,7 @@ watch(contactState, (value) => {
   }
 });
 
-// Ручной путь: телефон → код уходит в привязанный чат.
+// Ручной путь: телефон → код уходит в привязанный чат либо по SMS.
 async function submitPhone() {
   if (pending.value) return;
   failure.value = "";
@@ -82,15 +116,23 @@ async function submitPhone() {
       challengeId: string;
       delivered: boolean;
       fatal: boolean;
+      silenced?: boolean;
+      channel?: OtpChannel;
+      channels?: OtpChannel[];
+      phoneMasked?: string;
+      message?: string;
     }>("/api/auth/reset/start", {
       method: "POST",
       body: { phone: phone.value.trim() },
       retry: 0,
     });
     challengeId.value = response.challengeId;
+    if (response.channel) otpChannel.value = response.channel;
+    if (response.channels?.length) otpChannels.value = response.channels;
+    if (response.phoneMasked) phoneMasked.value = response.phoneMasked;
     step.value = "confirm";
-    if (response.delivered === false)
-      failure.value = "Не удалось отправить код. Попробуйте ещё раз.";
+    startResendTimer();
+    applyDelivery(response);
   } catch (error) {
     const response = error as {
       statusCode?: number;
@@ -98,10 +140,63 @@ async function submitPhone() {
     };
     if (response.statusCode === 422 && response.data?.data?.errors)
       errors.value = response.data.data.errors;
+    // Серверные 429 различаются: кулдаун/лимиты с message и общий
+    // rate-limit (15 минут, без message) — предпочитаем текст сервера.
     failure.value =
-      response.statusCode === 429
+      response.data?.data?.message ??
+      (response.statusCode === 429
         ? "Слишком много попыток. Попробуйте через 15 минут."
-        : (response.data?.data?.message ?? "Не удалось отправить код.");
+        : "Не удалось отправить код.");
+  } finally {
+    pending.value = false;
+  }
+}
+
+// Повторная отправка кода сброса; с параметром — смена канала (прежний
+// код аннулируется, challengeId меняется — обновляем).
+const resendSeconds = ref(0);
+let resendTimer: ReturnType<typeof setInterval> | undefined;
+function startResendTimer() {
+  resendSeconds.value = 60;
+  if (resendTimer) clearInterval(resendTimer);
+  resendTimer = setInterval(() => {
+    resendSeconds.value -= 1;
+    if (resendSeconds.value <= 0 && resendTimer) clearInterval(resendTimer);
+  }, 1000);
+}
+onBeforeUnmount(() => resendTimer && clearInterval(resendTimer));
+
+async function resendCode(channel?: OtpChannel) {
+  if (pending.value || resendSeconds.value > 0) return;
+  failure.value = "";
+  pending.value = true;
+  try {
+    const response = await $fetch<{
+      challengeId: string;
+      delivered: boolean;
+      fatal: boolean;
+      silenced?: boolean;
+      channel: OtpChannel;
+      switched: boolean;
+      message?: string;
+    }>("/api/auth/reset/resend", {
+      method: "POST",
+      body: {
+        challengeId: challengeId.value,
+        ...(channel ? { channel } : {}),
+      },
+      retry: 0,
+    });
+    challengeId.value = response.challengeId;
+    otpChannel.value = response.channel;
+    startResendTimer();
+    applyDelivery(response);
+  } catch (error) {
+    const response = error as {
+      statusCode?: number;
+      data?: { data?: { message?: string } };
+    };
+    failure.value = response.data?.data?.message ?? "Не удалось отправить код.";
   } finally {
     pending.value = false;
   }
@@ -155,23 +250,29 @@ async function submitConfirm() {
     if (response.statusCode === 422 && response.data?.data?.errors)
       errors.value = response.data.data.errors;
     failure.value =
-      response.statusCode === 429
+      response.data?.data?.message ??
+      (response.statusCode === 429
         ? "Слишком много попыток. Попробуйте через 15 минут."
-        : (response.data?.data?.message ?? "Не удалось сменить пароль.");
+        : "Не удалось сменить пароль.");
   } finally {
     pending.value = false;
   }
 }
 
-function backToShare() {
+function backToPhone() {
   contactReset();
-  step.value = "share";
+  step.value = "phone";
   code.value = "";
   password.value = "";
   passwordConfirm.value = "";
   challengeId.value = "";
   errors.value = {};
   failure.value = "";
+  otpChannel.value = "telegram";
+  otpChannels.value = ["telegram"];
+  phoneMasked.value = "";
+  deliveryFailed.value = false;
+  deliveryFatal.value = false;
 }
 </script>
 
@@ -182,13 +283,14 @@ function backToShare() {
         <p class="eyebrow">Личный кабинет</p>
         <h1>Восстановление пароля</h1>
         <p>
-          Код сброса придёт в чат, привязанный к вашему аккаунту. Привязать
-          Telegram со страницы восстановления нельзя — подтвердите его в личном
-          кабинете после входа.
+          Код сброса придёт в чат, привязанный к вашему аккаунту, а если
+          Telegram не привязан — по SMS на номер аккаунта. Привязать Telegram со
+          страницы восстановления нельзя — подтвердите его в личном кабинете
+          после входа.
         </p>
       </div>
       <section class="auth-card" aria-label="Восстановление пароля">
-        <!-- Шаг 1а: шаринг номера в боте (основной путь) -->
+        <!-- Альтернатива ручному вводу: шаринг номера в привязанном боте -->
         <div v-if="step === 'share'" class="auth-form" aria-live="polite">
           <p class="auth-step-note">
             Код сброса придёт в чат, привязанный к вашему аккаунту.
@@ -214,7 +316,7 @@ function backToShare() {
             {{ failure }}
           </p>
           <button type="button" class="text-link" @click="step = 'phone'">
-            Ввести номер вручную
+            Вернуться к вводу номера
           </button>
         </div>
 
@@ -236,7 +338,7 @@ function backToShare() {
               rel="noopener"
               >Открыть Telegram</a
             >
-            <UiButton variant="secondary" @click="backToShare">Назад</UiButton>
+            <UiButton variant="secondary" @click="backToPhone">Назад</UiButton>
           </div>
           <p class="caption auth-waiting" role="status">
             {{ contactState === "waiting" ? "Ждём подтверждения…" : "" }}
@@ -256,6 +358,10 @@ function backToShare() {
               {{ step === "phone" ? "Телефон" : "Код и новый пароль" }}
             </legend>
             <template v-if="step === 'phone'">
+              <p class="auth-step-note">
+                Отправим код в привязанный Telegram. Если Telegram не привязан —
+                по SMS на номер аккаунта.
+              </p>
               <UiField
                 v-model="phone"
                 label="Телефон"
@@ -269,9 +375,20 @@ function backToShare() {
               />
             </template>
             <template v-else>
+              <OtpChannelPanel
+                :channel="otpChannel"
+                :channels="otpChannels"
+                :phone-masked="phoneMasked"
+                :seconds="resendSeconds"
+                :pending="pending"
+                :delivery-failed="deliveryFailed"
+                :delivery-fatal="deliveryFatal"
+                @resend="resendCode()"
+                @switch="resendCode"
+              />
               <UiField
                 v-model="code"
-                label="Код из Telegram"
+                :label="otpChannel === 'sms' ? 'Код из SMS' : 'Код из Telegram'"
                 name="code"
                 type="text"
                 inputmode="numeric"
@@ -322,7 +439,7 @@ function backToShare() {
               @click="
                 step === 'phone'
                   ? ((step = 'share'), (failure = ''))
-                  : backToShare()
+                  : backToPhone()
               "
             >
               {{ step === "phone" ? "Поделиться номером в Telegram" : "Назад" }}

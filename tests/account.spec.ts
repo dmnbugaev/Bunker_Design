@@ -151,6 +151,13 @@ async function loginWithCode(page: Page, phone: string) {
   await openAuthPage(page, "/login");
   await page.getByLabel("Телефон", { exact: true }).fill(phone);
   await page.getByRole("button", { name: "Продолжить" }).click();
+  // С включённым SMS-каналом (MTS_EXOLVE_ENABLED) аккаунту доступны два
+  // способа доставки — сначала экран выбора; без SMS код уходит сразу.
+  const channelChoice = page.getByRole("button", { name: /Код в Telegram/ });
+  await expect(
+    channelChoice.or(page.getByLabel("Код из Telegram")),
+  ).toBeVisible({ timeout: 15000 });
+  if (await channelChoice.isVisible()) await channelChoice.click();
   await expect(page.getByLabel("Код из Telegram")).toBeVisible({
     timeout: 15000,
   });
@@ -316,7 +323,13 @@ test("passwordless account logs in with the Telegram code", async ({
   await openAuthPage(page, "/login");
   await page.getByLabel("Телефон", { exact: true }).fill(phone);
   await page.getByRole("button", { name: "Продолжить" }).click();
-  // Пароля у аккаунта нет: сервер сразу просит код (фиксированный в e2e).
+  // Пароля у аккаунта нет: сервер просит код (фиксированный в e2e). При
+  // включённом SMS-канале перед этим — экран выбора способа доставки.
+  const channelChoice = page.getByRole("button", { name: /Код в Telegram/ });
+  await expect(
+    channelChoice.or(page.getByLabel("Код из Telegram")),
+  ).toBeVisible({ timeout: 15000 });
+  if (await channelChoice.isVisible()) await channelChoice.click();
   await expect(page.getByLabel("Код из Telegram")).toBeVisible({
     timeout: 15000,
   });

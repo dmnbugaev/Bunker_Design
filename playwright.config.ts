@@ -101,6 +101,13 @@ export default defineConfig({
       NUXT_PUBLIC_COOKIE_DOMAIN: "",
       AUTH_TEST_FIXED_CODE: "123456",
       AUTH_TEST_LEGACY_REGISTER: "1",
+      // SMS-канал включён для покрытия выбора доставки, но ключ затёрт:
+      // TELEGRAM_SILENT=1 не допускает реальных запросов к Exolve. Пороги
+      // подняты, потому что аккаунтные хранилища e2e персистят между прогонами.
+      MTS_EXOLVE_API_KEY: "",
+      MTS_EXOLVE_ENABLED: "true",
+      OTP_MAX_SENDS_PER_HOUR: "1000",
+      OTP_SMS_DAILY_LIMIT: "1000",
     },
     // Всегда поднимаем собственный сервер: переиспользование чужого dev
     // (с реальными ключами из .env — отправка заявок!) или соседнего проекта

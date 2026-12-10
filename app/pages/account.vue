@@ -521,7 +521,7 @@ async function submitUnlink() {
             </p>
           </div>
           <p v-else class="caption security-note">
-            Вход этого аккаунта всегда по коду из Telegram — пароль не
+            Вход этого аккаунта всегда по одноразовому коду — пароль не
             установлен.
           </p>
           <div v-if="unlinkOpen" class="security-unlink">

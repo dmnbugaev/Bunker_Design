@@ -2,18 +2,14 @@ import { toSessionUser } from "../../../../shared/utils/account";
 import { allowCodeVerify } from "../../../utils/auth-rate-limit";
 import { guardJsonRequest } from "../../../utils/request-guard";
 import { startSession } from "../../../utils/session";
-import {
-  consumeChallenge,
-  findChallenge,
-  recordVerifyAttempt,
-  MAX_VERIFY_ATTEMPTS,
-} from "../../../services/auth-challenge-store";
-import { verifyAuthSecret } from "../../../services/telegram-2fa";
+import { verifyAndConsumeCodeChallenge } from "../../../services/auth-challenge-store";
 import { findUserById } from "../../../services/user-store";
 
 /**
- * Второй шаг входа: проверка кода из Telegram (2FA парольного входа или
- * единственный фактор passwordless-аккаунта). На успех — сессия.
+ * Второй шаг входа: проверка кода из Telegram или SMS (2FA парольного
+ * входа или единственный фактор passwordless-аккаунта). Проверка и
+ * поглощение челленджа атомарны (verifyAndConsumeCodeChallenge): код
+ * нельзя подтвердить дважды параллельными запросами. На успех — сессия.
  */
 export default defineEventHandler(async (event) => {
   const body = (await guardJsonRequest(event, 1024)) as {
@@ -33,8 +29,12 @@ export default defineEventHandler(async (event) => {
     setResponseHeader(event, "Retry-After", 900);
     throw createError({ statusCode: 429, statusMessage: "Too many requests" });
   }
-  const challenge = await findChallenge(challengeId);
-  if (!challenge || challenge.kind !== "login-code")
+  const result = await verifyAndConsumeCodeChallenge(
+    "login-code",
+    challengeId,
+    code,
+  );
+  if (result.status === "not-found")
     throw createError({
       statusCode: 401,
       statusMessage: "Challenge expired",
@@ -42,8 +42,7 @@ export default defineEventHandler(async (event) => {
         message: "Код не найден или устарел. Начните вход заново.",
       },
     });
-  if (challenge.attempts >= MAX_VERIFY_ATTEMPTS) {
-    await consumeChallenge(challenge.id);
+  if (result.status === "attempts-exhausted")
     throw createError({
       statusCode: 401,
       statusMessage: "Challenge expired",
@@ -51,21 +50,20 @@ export default defineEventHandler(async (event) => {
         message: "Слишком много неверных попыток. Начните вход заново.",
       },
     });
-  }
-  if (!verifyAuthSecret(code, challenge.secretHash)) {
-    const updated = await recordVerifyAttempt(challenge.id);
-    if (updated && updated.attempts >= MAX_VERIFY_ATTEMPTS)
-      await consumeChallenge(challenge.id);
+  if (result.status === "invalid")
     throw createError({
       statusCode: 401,
       statusMessage: "Invalid code",
       data: {
-        message: "Неверный код. Проверьте чат с ботом @bunker_app_bot.",
+        message:
+          (result.challenge.channel ?? "telegram") === "sms"
+            ? "Неверный код. Проверьте SMS-сообщение на телефоне."
+            : "Неверный код. Проверьте чат с ботом @bunker_app_bot.",
       },
     });
-  }
-  const user = challenge.userId
-    ? await findUserById(challenge.userId)
+  // Челлендж уже поглощён (до побочных эффектов) — сессия ниже единственная.
+  const user = result.challenge.userId
+    ? await findUserById(result.challenge.userId)
     : undefined;
   if (!user)
     throw createError({
@@ -73,7 +71,6 @@ export default defineEventHandler(async (event) => {
       statusMessage: "Challenge expired",
       data: { message: "Код не найден или устарел. Начните вход заново." },
     });
-  await consumeChallenge(challenge.id);
   await startSession(event, user.id);
   return { status: "ok", user: toSessionUser(user) };
 });
