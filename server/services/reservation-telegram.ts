@@ -1,6 +1,7 @@
 import { formatPhone } from "../../shared/utils/account";
 import {
   recordTelegramAttempt,
+  reservationDailyIndex,
   type StoredReservation,
 } from "./reservation-store";
 import {
@@ -54,21 +55,37 @@ function plain(value: string): string {
   return stripped.replace(/\s+/g, " ").trim();
 }
 
-function formatMoscow(iso: string): string {
+function formatInTimeZone(
+  iso: string,
+  timeZone: string,
+  withDate: boolean,
+): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return plain(iso);
   return new Intl.DateTimeFormat("ru-RU", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
+    day: withDate ? "2-digit" : undefined,
+    month: withDate ? "2-digit" : undefined,
+    year: withDate ? "numeric" : undefined,
     hour: "2-digit",
     minute: "2-digit",
-    timeZone: "Europe/Moscow",
+    timeZone,
   }).format(date);
+}
+
+function formatMoscow(iso: string): string {
+  return formatInTimeZone(iso, "Europe/Moscow", true);
+}
+
+function dailyIndexLine(
+  reservation: StoredReservation,
+  dailyIndex: number,
+): string {
+  return `Заявка №${dailyIndex} за день · Саратов ${formatInTimeZone(reservation.createdAt, "Europe/Saratov", true)} (МСК ${formatInTimeZone(reservation.createdAt, "Europe/Moscow", false)})`;
 }
 
 export function buildReservationMessage(
   reservation: StoredReservation,
+  dailyIndex: number | null = null,
 ): string {
   const items = reservation.items
     .map(
@@ -102,8 +119,9 @@ export function buildReservationMessage(
     "",
     "Статус:",
     "Ожидает обработки",
-    "",
-    "Продажа, проверка возраста и оплата — только в магазине; онлайн-оплаты и доставки нет.",
+    ...(dailyIndex && dailyIndex > 0
+      ? ["", dailyIndexLine(reservation, dailyIndex)]
+      : []),
   ].join("\n");
 }
 
@@ -208,7 +226,8 @@ export async function dispatchReservationNotification(
   if (inFlight.has(reservation.id)) return;
   inFlight.add(reservation.id);
   try {
-    const text = buildReservationMessage(reservation);
+    const dailyIndex = await reservationDailyIndex(reservation);
+    const text = buildReservationMessage(reservation, dailyIndex);
     // Повтор доставки привязан к id: чаты, уже получившие сообщение по
     // этой записи, не получают дубликат. Фатально отказавшие чаты (403 /
     // chat not found) из ретраев исключены — повтор в них бессмыслен.

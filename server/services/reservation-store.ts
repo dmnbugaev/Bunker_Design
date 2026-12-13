@@ -3,6 +3,10 @@ import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { resolveDataDir } from "../utils/data-dir";
 import type { ReservationStatus } from "../../shared/types/reservation";
+import {
+  allocateReservationDailyIndex,
+  saratovDayKey,
+} from "./reservation-daily-counter";
 
 /**
  * Файловое хранилище запросов на резерв (JSON + атомарная запись), по
@@ -32,12 +36,16 @@ export interface StoredReservation {
   status: ReservationStatus;
   createdAt: string;
   updatedAt: string;
+  /** Номер в дне Саратова, общий с мини-приложением. */
+  dailyIndex?: number;
   /** Срок обработки запроса магазином; после — EXPIRED. */
   expiresAt: string;
   comment: string;
   consent: { personalData: boolean; telegram: boolean; capturedAt: string };
   captchaVerifiedAt: string | null;
   items: StoredReservationItem[];
+  /** Проба монитор-бота: не участвует в дневной нумерации. */
+  monitorProbe?: boolean;
   telegramDelivery: {
     attempts: number;
     deliveredTo: string[];
@@ -131,6 +139,8 @@ export async function createReservation(input: {
   consent: { personalData: boolean; telegram: boolean };
   captchaVerifiedAt: string | null;
   items: StoredReservationItem[];
+  /** Проба монитор-бота: true у автоматических проверок. */
+  monitorProbe?: boolean;
 }): Promise<StoredReservation> {
   const data = await load();
   const now = Date.now();
@@ -138,6 +148,17 @@ export async function createReservation(input: {
   const usedIds = new Set(data.requests.map((request) => request.publicId));
   let publicId = newPublicId();
   while (usedIds.has(publicId)) publicId = newPublicId();
+  const createdAt = new Date(now).toISOString();
+  const monitorProbe = input.monitorProbe ?? false;
+  const skipsDailyIndex =
+    monitorProbe ||
+    (input.customerName === "ТЕСТ Мониторинг" && input.phone === "79990000000");
+  const dailyIndex = skipsDailyIndex
+    ? undefined
+    : await allocateReservationDailyIndex(
+        createdAt,
+        reservationDailySeed(data, createdAt),
+      );
   const request: StoredReservation = {
     id: randomUUID(),
     publicId,
@@ -148,13 +169,15 @@ export async function createReservation(input: {
     storeNameSnapshot: input.storeNameSnapshot,
     storeAddressSnapshot: input.storeAddressSnapshot,
     status: "PENDING",
-    createdAt: new Date(now).toISOString(),
-    updatedAt: new Date(now).toISOString(),
+    createdAt,
+    updatedAt: createdAt,
+    dailyIndex,
     expiresAt: new Date(now + RESERVATION_TTL_MS).toISOString(),
     comment: input.comment,
-    consent: { ...input.consent, capturedAt: new Date(now).toISOString() },
+    consent: { ...input.consent, capturedAt: createdAt },
     captchaVerifiedAt: input.captchaVerifiedAt,
     items: input.items,
+    monitorProbe,
     telegramDelivery: { attempts: 0, deliveredTo: [], lastAttemptAt: null },
   };
   data.requests.push(request);
@@ -177,6 +200,55 @@ export async function listReservations(
   return [...data.requests]
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     .slice(0, limit);
+}
+
+function isMonitorProbeRecord(item: StoredReservation): boolean {
+  return (
+    item.monitorProbe === true ||
+    (item.customerName === "ТЕСТ Мониторинг" && item.phone === "79990000000")
+  );
+}
+
+function reservationDailySeed(
+  data: ReservationFile,
+  createdAt: string,
+): number {
+  const day = saratovDayKey(createdAt);
+  let count = 0;
+  let highestAssigned = 0;
+  for (const item of data.requests) {
+    if (isMonitorProbeRecord(item) || saratovDayKey(item.createdAt) !== day) {
+      continue;
+    }
+    count++;
+    highestAssigned = Math.max(highestAssigned, item.dailyIndex ?? 0);
+  }
+  return Math.max(count, highestAssigned);
+}
+
+/** Сохранённый номер внутри дня Саратова; для старых записей — расчёт по дате. */
+export async function reservationDailyIndex(
+  reservation: StoredReservation,
+): Promise<number> {
+  if (
+    Number.isInteger(reservation.dailyIndex) &&
+    (reservation.dailyIndex ?? 0) > 0
+  ) {
+    return reservation.dailyIndex ?? 0;
+  }
+  const data = await load();
+  const day = saratovDayKey(reservation.createdAt);
+  if (!day) return 0;
+  let index = 0;
+  for (const item of data.requests) {
+    if (isMonitorProbeRecord(item)) continue;
+    if (
+      saratovDayKey(item.createdAt) === day &&
+      item.createdAt <= reservation.createdAt
+    )
+      index++;
+  }
+  return index;
 }
 
 /** Фиксация попытки доставки в Telegram (без ПД в логах). */

@@ -2,7 +2,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import process from "node:process";
-import { mkdtempSync, readFileSync, mkdirSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  readFileSync,
+  mkdirSync,
+  writeFileSync,
+  rmSync,
+  utimesSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createJiti } from "jiti";
@@ -26,8 +33,16 @@ const {
   deliverReservationMessage,
   dispatchReservationNotification,
 } = await jiti.import("../server/services/reservation-telegram.ts");
-const { createReservation, findReservationByPublicId, RESERVATION_TTL_MS } =
-  await jiti.import("../server/services/reservation-store.ts");
+const {
+  createReservation,
+  findReservationByPublicId,
+  reservationDailyIndex,
+  resetReservationStoreForTests,
+  RESERVATION_TTL_MS,
+} = await jiti.import("../server/services/reservation-store.ts");
+const { allocateReservationDailyIndex } = await jiti.import(
+  "../server/services/reservation-daily-counter.ts",
+);
 const { verifySmartCaptcha, isSmartCaptchaConfigured } = await jiti.import(
   "../server/services/smartcaptcha.ts",
 );
@@ -211,7 +226,7 @@ test("parses and validates the reservation chat id allowlist", () => {
 });
 
 test("message is plain text with required fields and no commerce wording", () => {
-  const text = buildReservationMessage(storedReservation());
+  const text = buildReservationMessage(storedReservation(), 5);
   for (const expected of [
     "Новый запрос на резерв",
     "Номер: R-AB3DK9",
@@ -223,12 +238,150 @@ test("message is plain text with required fields and no commerce wording", () =>
     "2. Паучи тестовые 4 мг\nКоличество: 1 шт.",
     "Комментарий:\nПриду вечером",
     "Статус:\nОжидает обработки",
-    "только в магазине",
+    "Заявка №5 за день · Саратов",
   ])
     assert.ok(text.includes(expected), `missing: ${expected}`);
   // Запрещённая терминология дистанционной продажи.
   for (const forbidden of ["Новый заказ", "Заказ оформлен", "купил", "оплачен"])
     assert.ok(!text.includes(forbidden), `forbidden: ${forbidden}`);
+});
+
+test("daily index line shows Saratov and Moscow time", () => {
+  const text = buildReservationMessage(storedReservation(), 3);
+  assert.ok(
+    text.includes("Заявка №3 за день · Саратов 07.10.2026, 15:33 (МСК 14:33)"),
+  );
+  assert.ok(!text.includes("онлайн-оплаты и доставки нет"));
+  assert.ok(!buildReservationMessage(storedReservation()).includes("Заявка №"));
+});
+
+test("daily index counts requests per Saratov calendar day", async () => {
+  const make = (customerName, phone = "79991234567", monitorProbe = false) =>
+    createReservation({
+      userId: null,
+      customerName,
+      phone,
+      storeId: "store-2",
+      storeNameSnapshot: "Студия · Север",
+      storeAddressSnapshot: "",
+      comment: "",
+      consent: { personalData: true, telegram: true },
+      captchaVerifiedAt: null,
+      items: [
+        {
+          productId: "stands-01",
+          productNameSnapshot: "Подставка 01",
+          quantity: 1,
+        },
+      ],
+      monitorProbe,
+    });
+  const first = await make("День Саратов 1");
+  const second = await make("День Саратов 2");
+  const probe = await make("ТЕСТ Мониторинг", "79990000000", true);
+  const legacyProbe = await make("ТЕСТ Мониторинг", "79990000000", false);
+  const joker = await make("ТЕСТ Мониторинг");
+  const third = await make("День Саратов 3");
+  const file = join(dataDir, "reservations.json");
+  const data = JSON.parse(readFileSync(file, "utf8"));
+  const byId = (id) => data.requests.find((item) => item.id === id);
+  byId(first.id).createdAt = "2026-11-09T19:00:00.000Z";
+  byId(second.id).createdAt = "2026-11-09T19:30:00.000Z";
+  byId(probe.id).createdAt = "2026-11-09T19:45:00.000Z";
+  byId(legacyProbe.id).createdAt = "2026-11-09T19:50:00.000Z";
+  byId(joker.id).createdAt = "2026-11-09T19:55:00.000Z";
+  byId(third.id).createdAt = "2026-11-09T20:30:00.000Z";
+  // Проверяется пересчёт старых записей, у которых ещё нет dailyIndex.
+  for (const request of data.requests) delete request.dailyIndex;
+  writeFileSync(file, JSON.stringify(data));
+  resetReservationStoreForTests();
+
+  const reloaded = (publicId) => findReservationByPublicId(publicId);
+  assert.equal(await reservationDailyIndex(await reloaded(first.publicId)), 1);
+  assert.equal(await reservationDailyIndex(await reloaded(second.publicId)), 2);
+  assert.equal(await reservationDailyIndex(await reloaded(joker.publicId)), 3);
+  assert.equal(await reservationDailyIndex(await reloaded(third.publicId)), 1);
+});
+
+test("daily index is assigned once and remains unique for concurrent requests", async () => {
+  rmSync(join(dataDir, "daily-counter.json"), { force: true });
+  const make = (customerName, monitorProbe = false) =>
+    createReservation({
+      userId: null,
+      customerName,
+      phone: monitorProbe ? "79990000000" : "79991234567",
+      storeId: "store-2",
+      storeNameSnapshot: "Студия · Север",
+      storeAddressSnapshot: "",
+      comment: "",
+      consent: { personalData: true, telegram: true },
+      captchaVerifiedAt: null,
+      items: [
+        {
+          productId: "stands-01",
+          productNameSnapshot: "Подставка 01",
+          quantity: 1,
+        },
+      ],
+      monitorProbe,
+    });
+
+  const requests = await Promise.all(
+    Array.from({ length: 20 }, (_, index) => make(`Параллельная ${index}`)),
+  );
+  assert.deepEqual(
+    requests.map((request) => request.dailyIndex).sort((a, b) => a - b),
+    Array.from({ length: 20 }, (_, index) => index + 1),
+  );
+  for (const request of requests) {
+    assert.equal(await reservationDailyIndex(request), request.dailyIndex);
+  }
+
+  const probe = await make("ТЕСТ Мониторинг", true);
+  assert.equal(probe.dailyIndex, undefined);
+  const afterProbe = await make("После мониторинга");
+  assert.equal(afterProbe.dailyIndex, 21);
+});
+
+test("counter recovery includes numbered Mini App requests before website allocation", async () => {
+  const counterFile = join(dataDir, "daily-counter.json");
+  const miniAppFile = join(dataDir, "miniapp-reservations.json");
+  rmSync(counterFile, { force: true });
+  writeFileSync(
+    miniAppFile,
+    JSON.stringify({
+      reservations: [{ createdAt: new Date().toISOString(), dailyIndex: 2 }],
+    }),
+  );
+  process.env.BUNKER_MINIAPP_RESERVATIONS_FILE = miniAppFile;
+  try {
+    assert.equal(
+      await allocateReservationDailyIndex(new Date().toISOString(), 1),
+      3,
+    );
+  } finally {
+    delete process.env.BUNKER_MINIAPP_RESERVATIONS_FILE;
+  }
+});
+
+test("stale counter lock is not removed automatically", async () => {
+  const counterFile = join(dataDir, "daily-counter.json");
+  const lockFile = `${counterFile}.lock`;
+  rmSync(counterFile, { force: true });
+  writeFileSync(lockFile, "stale-lock");
+  const stale = new Date(Date.now() - 60_000);
+  utimesSync(lockFile, stale, stale);
+  process.env.RESERVATION_COUNTER_LOCK_TIMEOUT_MS = "60";
+  try {
+    await assert.rejects(
+      () => allocateReservationDailyIndex(new Date().toISOString(), 0),
+      /Не удалось заблокировать счётчик заявок/,
+    );
+    assert.equal(readFileSync(lockFile, "utf8"), "stale-lock");
+  } finally {
+    delete process.env.RESERVATION_COUNTER_LOCK_TIMEOUT_MS;
+    rmSync(lockFile, { force: true });
+  }
 });
 
 test("message cannot be forged with extra lines via user input", () => {

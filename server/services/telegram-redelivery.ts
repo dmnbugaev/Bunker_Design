@@ -4,7 +4,11 @@ import {
   recordPartnershipAttempt,
   type StoredPartnership,
 } from "./partnership-store";
-import { listReservations, recordTelegramAttempt } from "./reservation-store";
+import {
+  listReservations,
+  recordTelegramAttempt,
+  reservationDailyIndex,
+} from "./reservation-store";
 import { logFatalChats, sendPartnership } from "./telegram";
 import {
   buildReservationMessage,
@@ -135,7 +139,10 @@ async function redeliverReservations(
     const report = await deliverReservationMessage(
       channels.reservationToken,
       missing,
-      buildReservationMessage(reservation),
+      buildReservationMessage(
+        reservation,
+        await reservationDailyIndex(reservation),
+      ),
       request,
     );
     logFatalChats(

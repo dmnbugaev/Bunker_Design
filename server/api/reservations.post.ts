@@ -189,6 +189,7 @@ export default defineEventHandler(async (event) => {
     consent: { personalData: data.consent, telegram: data.consent }, // одно согласие (19.11.2026)
     captchaVerifiedAt,
     items,
+    monitorProbe,
   });
   if (IDEMPOTENCY_KEY_PATTERN.test(headerKey))
     rememberIdempotentResult(headerKey, reservation.publicId);
