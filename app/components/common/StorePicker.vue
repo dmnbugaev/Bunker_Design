@@ -40,6 +40,12 @@ const numberedGroups = computed(() => {
 const visibleCount = computed(() =>
   storeGroups.value.reduce((sum, group) => sum + group.stores.length, 0),
 );
+const totalCount = computed(() => meta.value?.stores.length ?? 0);
+const countLabel = computed(() => {
+  const total = `${totalCount.value} ${pluralPoints(totalCount.value)} сети`;
+  const city = cityById.value.get(cityId.value);
+  return city ? `${total} · ${city.name}: ${visibleCount.value}` : total;
+});
 function pluralPoints(count: number) {
   const mod10 = count % 10;
   const mod100 = count % 100;
@@ -155,9 +161,9 @@ async function detectHere() {
         <fieldset class="store-options">
           <legend class="visually-hidden">Магазин</legend>
           <div class="store-options__head">
-            <span class="store-options__label">Магазин</span>
-            <span class="store-options__count">
-              {{ visibleCount }} {{ pluralPoints(visibleCount) }}
+            <span class="store-options__label">Магазины</span>
+            <span class="store-options__count" aria-live="polite">
+              {{ countLabel }}
             </span>
           </div>
           <template v-for="group in numberedGroups" :key="group.city.id">

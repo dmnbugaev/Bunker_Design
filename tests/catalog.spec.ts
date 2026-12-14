@@ -64,6 +64,20 @@ test("first visit chooses a real city and store", async ({ page, context }) => {
   await page.getByRole("button", { name: "Принять" }).click();
   const picker = page.getByRole("dialog", { name: "Ваш город и магазин" });
   await expect(picker).toBeVisible();
+  // Общий счётчик остаётся виден и при городском фильтре: 17 в Саратове
+  // не должны выглядеть как 17 точек всей сети.
+  const catalogMeta = await (
+    await page.request.get("/api/catalog/meta")
+  ).json();
+  const count = picker.locator(".store-options__count");
+  await expect(count).toHaveText(`${catalogMeta.stores.length} точек сети`);
+  await picker.getByRole("button", { name: "Саратов", exact: true }).click();
+  const saratovCount = catalogMeta.stores.filter(
+    (store) => store.cityId === "saratov",
+  ).length;
+  await expect(count).toHaveText(
+    `${catalogMeta.stores.length} точек сети · Саратов: ${saratovCount}`,
+  );
   // Города — чипы: клик фильтрует список точек, повторный клик снял бы
   // фильтр и показал все магазины сети.
   await picker.getByRole("button", { name: "Энгельс", exact: true }).click();
