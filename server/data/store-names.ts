@@ -6,8 +6,9 @@
  *
  * Склады без записи не публикуются (склад без города — см. cityFor в
  * server/services/moysklad.ts); дополнительно служебные склады скрываются
- * переменной MOYSKLAD_INTERNAL_STORES (.env). Состав публики — этот файл
- * и server/data/store-addresses.ts.
+ * переменной MOYSKLAD_INTERNAL_STORES (.env). Явно сопоставленный в
+ * server/data/store-cities.ts розничный склад имеет приоритет над этим
+ * скрытием. Состав публики — этот файл и server/data/store-addresses.ts.
  */
 export const storeNames: Readonly<Record<string, string>> = {
   // Саратов
@@ -26,6 +27,7 @@ export const storeNames: Readonly<Record<string, string>> = {
   "3175d078-3889-11f0-0a80-196100192a69": "Ипподромная, 9", // СКЛАД ИППОДРОМНАЯ
   "5b53ae29-b94b-11f0-0a80-0d50002869c7": "Вольская, 44", // СКЛАД ПРОСПЕКТ ВОЛЬСКАЯ (пара не подтверждена)
   "4edb6a87-bc61-11f0-0a80-0bb50015a597": "Семёнова, 9", // СКЛАД СЕМЁНОВА
+  "889ea0c5-a13d-11f1-0a80-0cd1000ff0d1": "Славянская площадь, 2", // СКЛАД Славянская пл.
   // Энгельс
   "5062cdeb-46dc-11f0-0a80-19060010fe71": "Фридриха Энгельса, 4", // СКЛАД ФРИДРИХА
 };

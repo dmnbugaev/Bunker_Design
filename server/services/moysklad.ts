@@ -22,7 +22,9 @@ const PAGE_SIZE = 1000;
  * MOYSKLAD_INTERNAL_STORE_PREFIXES (через запятую; например «РЦ», чтобы
  * скрывать распределительные центры с суффиксами). Идентификаторы аккаунта
  * ProHook не переносятся: состав скрытых складов задаётся под аккаунт
- * «Бункера» (см. docs/INTEGRATION.md).
+ * «Бункера» (см. docs/INTEGRATION.md). Явно сопоставленный в
+ * server/data/store-cities.ts розничный склад публикуется даже при наличии
+ * его учётного имени в старом списке скрытых: привязка по id приоритетнее.
  */
 function internalStoreNames(): Set<string> {
   return new Set(
@@ -165,7 +167,7 @@ function cityFor(store: MsStore): StoreCity | null {
   if (groupName) return { id: slugifyCity(groupName), name: groupName };
   // Склад без города (записи в store-cities.ts и группы pathName) не
   // публикуется: учётные склады не должны всплывать на витрине сырым
-  // именем (19.11.2026 — «СКЛАД АНАСТАСИЯ(Бункер)» в группе «Магазины»).
+  // именем (например, служебный склад в группе «Магазины»).
   return null;
 }
 
@@ -322,7 +324,11 @@ export async function fetchCatalog(): Promise<CatalogSnapshot> {
   );
   const cities = new Map<string, string>();
   const stores: Store[] = msStores
-    .filter((item) => !item.archived && !isInternalStore(item.name.trim()))
+    .filter(
+      (item) =>
+        !item.archived &&
+        (Boolean(storeCities[item.id]) || !isInternalStore(item.name.trim())),
+    )
     .flatMap((item) => {
       const city = cityFor(item);
       return city ? [{ item, city }] : [];

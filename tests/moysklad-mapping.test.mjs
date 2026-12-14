@@ -7,7 +7,7 @@ import { createJiti } from "jiti";
 // Имена доп. полей читаются модулем при импорте; состав скрытых складов и
 // порядок типов цен — при каждом запросе (задаются env под аккаунт Бункера).
 process.env.NUXT_MOYSKLAD_TOKEN = "test-token";
-process.env.MOYSKLAD_INTERNAL_STORES = "Склад витрины";
+process.env.MOYSKLAD_INTERNAL_STORES = "Склад витрины,СКЛАД Славянская пл.";
 process.env.MOYSKLAD_INTERNAL_STORE_PREFIXES = "РЦ";
 process.env.MOYSKLAD_PRICE_TYPES = "Розничная,Москва";
 
@@ -42,6 +42,12 @@ const stores = [
   // Группа pathName вместо записи в store-cities.ts: город берётся из группы
   // (имя используется в тесте остатков как уникальное учётное имя склада).
   { id: "store-3", name: "Склад без группы", pathName: "Саратов" },
+  // Явная привязка города по id публикует розничный склад, даже если его
+  // учётное имя осталось в старом списке MOYSKLAD_INTERNAL_STORES.
+  {
+    id: "889ea0c5-a13d-11f1-0a80-0cd1000ff0d1",
+    name: "СКЛАД Славянская пл.",
+  },
   // Склад без города — записи в store-cities.ts и группы pathName нет:
   // учётный склад не публикуется и в офферы не попадает.
   { id: "store-4", name: "Склад без города" },
@@ -196,7 +202,7 @@ test("publish/site-name fields, price types, city groups and legal policy", asyn
   assert.equal(liquid.unit, "1 шт");
   // Типы цен из MOYSKLAD_PRICE_TYPES: у товара есть «Розничная» — она и
   // используется для всех магазинов, «Москва» не подмешивается.
-  assert.equal(liquid.offers.length, 3);
+  assert.equal(liquid.offers.length, 4);
   assert.ok(liquid.offers.every((offer) => offer.price === 120000));
   const device = snapshot.products.find(
     (product) => product.id === "product-4",
@@ -230,8 +236,15 @@ test("publish/site-name fields, price types, city groups and legal policy", asyn
       product.offers.every((offer) => offer.storeId !== "store-4"),
     ),
   );
-  // Служебные склады (env-имена и префиксы) и архивные не публикуются.
-  assert.equal(snapshot.meta.stores.length, 4);
+  // Служебные склады (env-имена и префиксы) и архивные не публикуются;
+  // явно сопоставленный розничный склад «Славянская пл.» публикуется.
+  assert.equal(snapshot.meta.stores.length, 5);
+  const slavyanskaya = snapshot.meta.stores.find(
+    (store) => store.id === "889ea0c5-a13d-11f1-0a80-0cd1000ff0d1",
+  );
+  assert.equal(slavyanskaya?.name, "Славянская площадь, 2");
+  assert.equal(slavyanskaya?.cityId, "saratov");
+  assert.equal(slavyanskaya?.address, "Славянская площадь, 2");
   assert.ok(!snapshot.meta.stores.some((store) => store.name === "РЦ Саратов"));
   assert.ok(
     !snapshot.meta.stores.some((store) => store.name === "Склад витрины"),
