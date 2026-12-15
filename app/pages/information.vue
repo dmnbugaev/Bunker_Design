@@ -96,9 +96,8 @@ const licensedStores = computed(
         на основании лицензий:
       </p>
       <ul v-if="licensedStores.length">
-        <li v-for="store in licensedStores" :key="store.id">
-          {{ store.name }}{{ store.address ? ` (${store.address})` : "" }} —
-          лицензия № {{ store.license!.number }}, выдана
+        <li v-for="store in licensedStores" :key="store.license!.number">
+          Лицензия № {{ store.license!.number }}, выдана
           {{ store.license!.issuedOn }} {{ store.license!.authority }},
           действительна до {{ store.license!.validUntil }}.
         </li>
