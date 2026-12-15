@@ -113,6 +113,14 @@ watch(
   { immediate: true },
 );
 
+function reloadLoyaltyOnFocus() {
+  if (!loyaltyPending.value) void loadLoyalty();
+}
+onMounted(() => window.addEventListener("focus", reloadLoyaltyOnFocus));
+onBeforeUnmount(() =>
+  window.removeEventListener("focus", reloadLoyaltyOnFocus),
+);
+
 const loggingOut = ref(false);
 async function logout() {
   if (loggingOut.value) return;
@@ -327,7 +335,23 @@ async function submitUnlink() {
           </template>
         </template>
         <LoyaltyCard v-else-if="loyalty?.status === 'ok'" :loyalty="loyalty" />
-        <p v-else class="account-bonus--empty">{{ loyaltyMessage }}</p>
+        <div v-else class="loyalty-onboard">
+          <p class="account-bonus--empty">{{ loyaltyMessage }}</p>
+          <ol class="loyalty-onboard__steps">
+            <li>Откройте бота по ссылке ниже.</li>
+            <li>В разделе «Карта Лоя» нажмите «Поделиться номером».</li>
+            <li>Вернитесь на сайт — баланс появится автоматически.</li>
+          </ol>
+          <p v-if="loyalty?.cardBotUrl" class="loyalty-onboard__action">
+            <a
+              class="button"
+              :href="loyalty.cardBotUrl"
+              target="_blank"
+              rel="noopener"
+              >Создать карту в Telegram</a
+            >
+          </p>
+        </div>
       </section>
 
       <section

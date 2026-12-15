@@ -98,6 +98,8 @@ export interface LoyaltyResponse {
   nextStepProgress?: number | null;
   /** Ближайшее сгорание баллов, если есть. */
   expiring?: { points: number; expiresAt: string };
+  /** Ссылка на бота сети, создающего карту (status === "unlinked"). */
+  cardBotUrl?: string;
   message?: string;
 }
 

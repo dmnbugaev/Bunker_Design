@@ -24,7 +24,7 @@ export default defineEventHandler(async (event) => {
     });
   }
   if (!history.items) {
-    // Участника в «Лое» нет — истории тоже нет; карта оформляется в магазине.
+    // Участника в «Лое» нет — истории тоже нет; карта создаётся в боте сети.
     return { status: "unlinked" as const, items: [] };
   }
   return { status: "ok" as const, items: history.items };

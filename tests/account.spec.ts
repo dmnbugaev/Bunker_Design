@@ -596,27 +596,54 @@ test("loyalty fixture phone shows the deterministic test balance", async ({
   ).toBeVisible();
 });
 
-test("loyalty block explains a missing MoySklad card without retry", async ({
+test("loyalty block points to the card bot when the member is missing", async ({
   page,
 }) => {
-  await page.route("**/api/account/loyalty", async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({
-        status: "unlinked",
-        message:
-          "Бонусная карта пока не привязана. Получите карту Бункер в магазине.",
-      }),
-    });
-  });
+  // Фикстурный режим: свежего телефона в «Лое» нет — сайт ведёт в бота
+  // сети, где создаётся карта («Карта Лоя» → «Поделиться номером»).
+  // Это не ошибка — кнопки повтора быть не должно.
   await register(page);
   await expect(page).toHaveURL(/\/account$/, { timeout: 20000 });
   await expect(
     page.getByText("Бонусная карта пока не привязана", { exact: false }),
   ).toBeVisible({ timeout: 15000 });
-  // Это не ошибка — кнопки повтора быть не должно.
+  const botLink = page.getByRole("link", { name: "Создать карту в Telegram" });
+  await expect(botLink).toHaveAttribute("href", "https://t.me/bunker_app_bot");
+  await expect(botLink).toHaveAttribute("rel", "noopener");
+  await expect(page.locator(".loyalty-onboard__steps")).toContainText(
+    "Поделиться номером",
+  );
   await expect(page.getByRole("button", { name: "Повторить" })).toHaveCount(0);
+});
+
+test("loyalty refreshes when the customer returns from the card bot", async ({
+  page,
+}) => {
+  let linked = false;
+  await page.route("**/api/account/loyalty", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(
+        linked
+          ? { status: "ok", balance: 125 }
+          : {
+              status: "unlinked",
+              cardBotUrl: "https://t.me/bunker_app_bot",
+              message: "Бонусная карта пока не привязана.",
+            },
+      ),
+    });
+  });
+  await register(page);
+  await expect(
+    page.getByRole("link", { name: "Создать карту в Telegram" }),
+  ).toBeVisible();
+
+  linked = true;
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+
+  await expect(page.locator(".loyalty-balance")).toContainText("125");
 });
 
 test("loyalty block survives an expired session", async ({ page }) => {

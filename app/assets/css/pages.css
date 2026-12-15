@@ -4359,6 +4359,27 @@ button.text-link {
   gap: var(--space-2);
 }
 
+/* Карта ещё не создана в «Лое»: подсказка с шагами и безопасной ссылкой
+   на бота сети, который заводит карту («Карта Лоя» → «Поделиться номером»). */
+.loyalty-onboard {
+  display: grid;
+  gap: var(--space-3);
+  max-width: 42rem;
+}
+.loyalty-onboard p {
+  margin: 0;
+}
+.loyalty-onboard__steps {
+  margin: 0;
+  padding-left: var(--space-5);
+  display: grid;
+  gap: var(--space-2);
+  color: var(--color-text-secondary);
+}
+.loyalty-onboard__action {
+  margin-top: var(--space-1);
+}
+
 /* Гемифицированная карта клуба «Лоя»: hero-баланс, кешбэк-метр, лестница
    статусов, сгорание и мини-история. Всё на токенах тёмной темы. */
 .loyalty-card {

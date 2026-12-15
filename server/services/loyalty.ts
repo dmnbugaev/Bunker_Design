@@ -188,7 +188,7 @@ function nearestExpiry(
 /**
  * Бонусный профиль покупателя: баланс участника сети, прогресс клуба и
  * термины программы. Участника нет в «Лое» → ok:true, summary:null (карта
- * оформляется в магазине); сетевые проблемы → unavailable.
+ * создаётся клиентом в боте сети); сетевые проблемы → unavailable.
  */
 export async function getLoyaltySummary(input: {
   phone: string;

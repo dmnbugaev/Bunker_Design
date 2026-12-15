@@ -1,5 +1,6 @@
 import { requireStoredUser } from "../../utils/session";
 import { getLoyaltySummary } from "../../services/loyalty";
+import { TELEGRAM_BOT_USERNAME } from "../../services/telegram-2fa";
 
 const UNAVAILABLE = {
   status: "unavailable" as const,
@@ -21,12 +22,14 @@ export default defineEventHandler(async (event) => {
     });
   }
   if (!loyalty.summary) {
-    // Участника в «Лое» нет: карта оформляется персоналом в магазине,
-    // сайт клиентов не заводит — учёт остаётся источником истины.
+    // Участника в «Лое» нет: карту клиент создаёт сам в боте сети
+    // («Карта Лоя» → «Поделиться номером»), сайт карт не заводит —
+    // «Лоя» остаётся источником истины.
     return {
       status: "unlinked" as const,
+      cardBotUrl: `https://t.me/${TELEGRAM_BOT_USERNAME}`,
       message:
-        "Бонусная карта пока не привязана. Оформите карту в магазине сети — после этого баланс появится здесь автоматически.",
+        "Бонусная карта пока не привязана. Карта создаётся в боте: раздел «Карта Лоя» → «Поделиться номером» — после этого баланс появится здесь автоматически.",
     };
   }
   const { terms, ...rest } = loyalty.summary;
