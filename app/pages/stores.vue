@@ -93,9 +93,8 @@ function storeLine(item: Store): string {
   return [item.address, storeHours(item)].filter(Boolean).join(" · ");
 }
 // Справочная разметка точек продаж: только проверяемые факты (адрес,
-// телефон, часы работы, координаты), без Product/Offer. Источник — живые
-// склады «МойСклад» из каталога; точки без склада (например «Чапаева, 45»
-// в Саратове) публикуются справочно (server/data/extra-stores.ts).
+// телефон, часы работы, координаты), без Product/Offer. Источник —
+// склады «МойСклад» из каталога (server/data/store-*.ts).
 const siteUrl = useRuntimeConfig().public.siteUrl || "https://bunker.example";
 useHead({
   script: storeSchemas(

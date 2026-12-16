@@ -63,6 +63,18 @@ export function useStoreSelection() {
     sameSite: "lax",
     default: () => null,
   });
+  /**
+   * Точка «Чапаева, 45» до 16.12.2026 публиковалась справочно под
+   * синтетическим id; теперь она склад «МойСклад» («СКЛАД ШЕВЧЕНКО»).
+   * Cookie посетителей с прежним id переводится на склад при первом чтении.
+   */
+  const legacyStoreIds: Readonly<Record<string, string>> = {
+    "bunker-store-engels-chapaeva-45": "a7cca6e8-baff-11f1-0a80-00d700417a78",
+  };
+  const legacyId = storeId.value ? legacyStoreIds[storeId.value] : undefined;
+  if (legacyId) {
+    storeId.value = legacyId;
+  }
   const pickerDismissed = computed(() => dismissedCookie.value === true);
   const { data: meta } = useNuxtData<CatalogMeta>("catalog-meta");
   const store = computed(() =>

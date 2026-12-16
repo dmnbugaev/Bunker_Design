@@ -48,6 +48,13 @@ const stores = [
     id: "889ea0c5-a13d-11f1-0a80-0cd1000ff0d1",
     name: "СКЛАД Славянская пл.",
   },
+  // Склад Шевченко — розничная точка «Чапаева, 45» (уточнение владельца
+  // 16.12.2026): имя и адрес переопределяются, учётное имя скрыто.
+  {
+    id: "a7cca6e8-baff-11f1-0a80-00d700417a78",
+    name: "СКЛАД ШЕВЧЕНКО",
+    address: "старый адрес склада",
+  },
   // Склад без города — записи в store-cities.ts и группы pathName нет:
   // учётный склад не публикуется и в офферы не попадает.
   { id: "store-4", name: "Склад без города" },
@@ -202,7 +209,7 @@ test("publish/site-name fields, price types, city groups and legal policy", asyn
   assert.equal(liquid.unit, "1 шт");
   // Типы цен из MOYSKLAD_PRICE_TYPES: у товара есть «Розничная» — она и
   // используется для всех магазинов, «Москва» не подмешивается.
-  assert.equal(liquid.offers.length, 4);
+  assert.equal(liquid.offers.length, 5);
   assert.ok(liquid.offers.every((offer) => offer.price === 120000));
   const device = snapshot.products.find(
     (product) => product.id === "product-4",
@@ -245,22 +252,18 @@ test("publish/site-name fields, price types, city groups and legal policy", asyn
   assert.equal(slavyanskaya?.name, "Славянская площадь, 2");
   assert.equal(slavyanskaya?.cityId, "saratov");
   assert.equal(slavyanskaya?.address, "Славянская площадь, 2");
+  // Склад Шевченко публикуется как точка «Чапаева, 45» (Саратов): имя,
+  // адрес и часы из server/data/store-*.ts, а не из учётных данных склада.
+  const chapaeva45 = snapshot.meta.stores.find(
+    (store) => store.id === "a7cca6e8-baff-11f1-0a80-00d700417a78",
+  );
+  assert.equal(chapaeva45?.name, "Чапаева, 45");
+  assert.equal(chapaeva45?.cityId, "saratov");
+  assert.equal(chapaeva45?.address, "ул. Чапаева, 45");
+  assert.equal(chapaeva45?.hours, "Ежедневно, 9:00–23:00");
   assert.ok(!snapshot.meta.stores.some((store) => store.name === "РЦ Саратов"));
   assert.ok(
     !snapshot.meta.stores.some((store) => store.name === "Склад витрины"),
-  );
-  // Точка без склада в «МойСклад» (server/data/extra-stores.ts) публикуется
-  // в списке магазинов, но без офферов: у неё нет ни цен, ни остатков.
-  const extra = snapshot.meta.stores.find(
-    (store) => store.id === "bunker-store-engels-chapaeva-45",
-  );
-  // Город точки — Саратов (уточнение владельца 19.11.2026).
-  assert.equal(extra?.cityId, "saratov");
-  assert.equal(extra?.address, "ул. Чапаева, 45");
-  assert.ok(
-    snapshot.products.every((product) =>
-      product.offers.every((offer) => offer.storeId !== extra?.id),
-    ),
   );
   // Адрес берётся из «МойСклад», когда локальное обогащение не заполнено.
   assert.equal(

@@ -10,7 +10,6 @@ import { storeCities } from "../data/store-cities";
 import { storeHours } from "../data/store-hours";
 import { storeLicenses } from "../data/store-licenses";
 import { storeNames } from "../data/store-names";
-import { extraStores, extraStoreCities } from "../data/extra-stores";
 import { orderCatalogCategories } from "../utils/catalog-order";
 
 const API = "https://api.moysklad.ru/api/remap/1.2/";
@@ -354,9 +353,6 @@ export async function fetchCatalog(): Promise<CatalogSnapshot> {
       (a, b) =>
         a.cityId.localeCompare(b.cityId) || a.name.localeCompare(b.name, "ru"),
     );
-  // Города точек без склада участвуют в мете наравне с группами складов.
-  for (const [id, name] of Object.entries(extraStoreCities))
-    cities.set(id, name);
   const allowedPriceTypes = priceTypeNames();
   const visible = msProducts.filter((item) => {
     const prices = item.salePrices ?? [];
@@ -503,13 +499,6 @@ export async function fetchCatalog(): Promise<CatalogSnapshot> {
   });
   const categoryById = new Map(
     classified.meta.categories.map((category) => [category.id, category]),
-  );
-  // Точки без склада в «МойСклад» (server/data/extra-stores.ts) публикуются
-  // справочно — только в списке магазинов: офферы выше построены по учётным
-  // складам, у таких точек нет ни цен, ни наличия.
-  classified.meta.stores = [...classified.meta.stores, ...extraStores].sort(
-    (a, b) =>
-      a.cityId.localeCompare(b.cityId) || a.name.localeCompare(b.name, "ru"),
   );
   // Обложки категорий: первая картинка товара ветви, у кого своей нет.
   for (const product of classified.products) {
