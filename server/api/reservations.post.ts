@@ -33,7 +33,7 @@ import {
  */
 export default defineEventHandler(async (event) => {
   const body = await guardJsonRequest(event, 8192);
-  if (!allowReservation(getRequestIP(event) ?? "unknown")) {
+  if (!allowReservation(clientIp(event))) {
     setResponseHeader(event, "Retry-After", 900);
     throw createError({ statusCode: 429, statusMessage: "Too many requests" });
   }
@@ -95,7 +95,7 @@ export default defineEventHandler(async (event) => {
         ? raw.captchaToken.slice(0, 2048)
         : "";
     const passed = token
-      ? await verifySmartCaptcha(token, getRequestIP(event))
+      ? await verifySmartCaptcha(token, clientIp(event))
       : false;
     if (!passed)
       throw createError({

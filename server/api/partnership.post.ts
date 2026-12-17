@@ -16,7 +16,7 @@ export default defineEventHandler(async (event) => {
   ) {
     throw createError({ statusCode: 415, statusMessage: "JSON required" });
   }
-  if (!allowPartnership(getRequestIP(event) ?? "unknown")) {
+  if (!allowPartnership(clientIp(event))) {
     setResponseHeader(event, "Retry-After", 900);
     throw createError({ statusCode: 429, statusMessage: "Too many requests" });
   }

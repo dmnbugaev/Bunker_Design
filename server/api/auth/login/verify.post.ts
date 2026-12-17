@@ -25,7 +25,7 @@ export default defineEventHandler(async (event) => {
       statusMessage: "Invalid fields",
       data: { errors: { code: "Код — шесть цифр." } },
     });
-  if (!allowCodeVerify(getRequestIP(event) ?? "unknown")) {
+  if (!allowCodeVerify(clientIp(event))) {
     setResponseHeader(event, "Retry-After", 900);
     throw createError({ statusCode: 429, statusMessage: "Too many requests" });
   }

@@ -61,7 +61,7 @@ export default defineEventHandler(async (event) => {
       data: { errors: { password: "Введите пароль." } },
     });
   }
-  if (!allowLogin(getRequestIP(event) ?? "unknown", phone)) {
+  if (!allowLogin(clientIp(event), phone)) {
     setResponseHeader(event, "Retry-After", 900);
     throw createError({ statusCode: 429, statusMessage: "Too many requests" });
   }

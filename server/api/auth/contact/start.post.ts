@@ -20,7 +20,7 @@ import {
 export default defineEventHandler(async (event) => {
   const body = (await guardJsonRequest(event, 1024)) as { purpose?: unknown };
   const purpose = body.purpose === "recover" ? "recover" : "login";
-  if (!allowCodeVerify(getRequestIP(event) ?? "unknown")) {
+  if (!allowCodeVerify(clientIp(event))) {
     setResponseHeader(event, "Retry-After", 900);
     throw createError({ statusCode: 429, statusMessage: "Too many requests" });
   }

@@ -27,7 +27,7 @@ import { createUser, findUserByPhone } from "../../services/user-store";
  */
 export default defineEventHandler(async (event) => {
   const body = await guardJsonRequest(event, 16384);
-  if (!allowRegister(getRequestIP(event) ?? "unknown")) {
+  if (!allowRegister(clientIp(event))) {
     setResponseHeader(event, "Retry-After", 900);
     throw createError({ statusCode: 429, statusMessage: "Too many requests" });
   }

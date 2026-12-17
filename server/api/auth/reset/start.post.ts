@@ -31,7 +31,7 @@ export default defineEventHandler(async (event) => {
         errors: { phone: "Укажите телефон в формате +7 (999) 123-45-67." },
       },
     });
-  if (!allowResetStart(getRequestIP(event) ?? "unknown", phone)) {
+  if (!allowResetStart(clientIp(event), phone)) {
     setResponseHeader(event, "Retry-After", 900);
     throw createError({ statusCode: 429, statusMessage: "Too many requests" });
   }
